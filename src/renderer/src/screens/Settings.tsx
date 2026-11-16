@@ -3,16 +3,16 @@ import { Avatar } from '../components/Brand'
 import { Icon } from '../components/Icon'
 import { LinkPanel } from '../components/LinkPanel'
 import { isLinked, linkedProfile, useAccounts } from '../store/accounts'
+import { AppearancePanel, PlayerPanel } from './SettingsPanels'
 
-const SECTIONS: { id: string; label: string; icon: string }[] = [
+type SectionId = 'link' | 'appearance' | 'player' | 'downloads' | 'about'
+
+const SECTIONS: { id: SectionId; label: string; icon: string; soon?: boolean }[] = [
   { id: 'link', label: 'Móvil vinculado', icon: 'phonelink' },
-  { id: 'audio', label: 'Audio y calidad', icon: 'graphic_eq' },
   { id: 'appearance', label: 'Apariencia', icon: 'palette' },
-  { id: 'lyrics', label: 'Letras', icon: 'lyrics' },
-  { id: 'downloads', label: 'Descargas', icon: 'download' },
-  { id: 'shortcuts', label: 'Atajos', icon: 'keyboard' },
-  { id: 'privacy', label: 'Privacidad', icon: 'shield' },
-  { id: 'about', label: 'Acerca de', icon: 'info' },
+  { id: 'player', label: 'Reproductor y audio', icon: 'graphic_eq' },
+  { id: 'downloads', label: 'Descargas', icon: 'download', soon: true },
+  { id: 'about', label: 'Acerca de', icon: 'info', soon: true },
 ]
 
 const SYNCED = ['Tu inicio, tus mixes y tus recomendaciones', 'Tu biblioteca, tus playlists y tus me gusta']
@@ -90,6 +90,7 @@ export function SettingsScreen() {
   const linked = useAccounts((s) => isLinked(s.accounts))
   const linkStatus = useAccounts((s) => s.link.status)
   const [relinking, setRelinking] = useState(false)
+  const [section, setSection] = useState<SectionId>('link')
   // Al terminar de volver a vincular, se cierra el panel del código.
   useEffect(() => {
     if (linkStatus === 'done') setRelinking(false)
@@ -103,16 +104,28 @@ export function SettingsScreen() {
         {SECTIONS.map((s) => (
           <button
             key={s.id}
-            className={`nav-item${s.id === 'link' ? ' active' : ''}`}
-            aria-current={s.id === 'link' ? 'page' : undefined}
-            disabled={s.id !== 'link'}
-            title={s.id !== 'link' ? 'Pronto' : undefined}
+            className={`nav-item${s.id === section ? ' active' : ''}`}
+            aria-current={s.id === section ? 'page' : undefined}
+            disabled={s.soon}
+            title={s.soon ? 'Pronto' : undefined}
+            onClick={() => setSection(s.id)}
           >
-            <Icon name={s.icon} filled={s.id === 'link'} />
+            <Icon name={s.icon} filled={s.id === section} />
             {s.label}
           </button>
         ))}
       </nav>
+      {section === 'appearance' && (
+        <div className="settings-main scroll">
+          <AppearancePanel />
+        </div>
+      )}
+      {section === 'player' && (
+        <div className="settings-main scroll">
+          <PlayerPanel />
+        </div>
+      )}
+      {section === 'link' && (
       <div className="settings-main scroll">
         <h2>Móvil vinculado</h2>
         <p className="hint">
@@ -134,6 +147,7 @@ export function SettingsScreen() {
           </article>
         )}
       </div>
+      )}
     </div>
   )
 }

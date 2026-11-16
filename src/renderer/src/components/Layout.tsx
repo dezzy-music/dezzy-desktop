@@ -5,6 +5,7 @@ import { useUi, type Route } from '../store/ui'
 import { useTogether } from '../store/together'
 import { Avatar } from './Brand'
 import { Icon } from './Icon'
+import { openArtistByName } from '../lib/open'
 
 /** Franja superior arrastrable; los botones de ventana los pinta el sistema encima. */
 export function TitleBar({ title = 'Dezzy' }: { title?: string }) {
@@ -123,6 +124,7 @@ function Range({
 /** Reproductor fijo. */
 export function PlayerBar() {
   const p = usePlayer()
+  const ui = useUi()
   const track = currentTrack(p)
   const has = track !== null
   const playing = p.status === 'playing'
@@ -133,19 +135,26 @@ export function PlayerBar() {
   return (
     <footer className="player" aria-label="Reproductor">
       <div className="now-playing">
-        {track?.thumbnail ? (
-          <img className="cover" src={track.thumbnail} alt="" referrerPolicy="no-referrer" />
-        ) : (
-          <span className="cover cover-empty">
-            <Icon name="music_note" />
-          </span>
-        )}
+        <button className="cover-btn" disabled={!has} aria-label="Abrir Reproduciendo" title="Abrir Reproduciendo" onClick={() => ui.setNowPlaying(true)}>
+          {track?.thumbnail ? (
+            <img className="cover" src={track.thumbnail} alt="" referrerPolicy="no-referrer" />
+          ) : (
+            <span className="cover cover-empty">
+              <Icon name="music_note" />
+            </span>
+          )}
+          {has && <Icon name="open_in_full" size={18} className="cover-open" />}
+        </button>
         <div className="now-playing-text">
           <b title={track?.title}>{track?.title ?? 'Nada sonando'}</b>
           {p.status === 'error' && p.error ? (
             <small className="error-text">{p.error}</small>
+          ) : track ? (
+            <button className="artist-link" title={track.artists} onClick={() => openArtistByName(track.artists)}>
+              {track.artists}
+            </button>
           ) : (
-            <small title={track?.artists}>{track?.artists ?? 'Elige una canción para empezar'}</small>
+            <small>Elige una canción para empezar</small>
           )}
         </div>
       </div>
@@ -209,8 +218,18 @@ export function PlayerBar() {
         </div>
       </div>
       <div className="player-extra">
-        <button disabled aria-label="Letras (próximamente)"><Icon name="lyrics" size={20} /></button>
-        <button disabled aria-label="Cola (próximamente)"><Icon name="queue_music" size={20} /></button>
+        <button disabled={!has} aria-label="Letras" title="Letras" onClick={() => ui.setNowPlaying(true)}>
+          <Icon name="lyrics" size={20} />
+        </button>
+        <button
+          className={ui.queueOpen ? 'on' : undefined}
+          aria-label="Cola"
+          aria-pressed={ui.queueOpen}
+          title="Cola"
+          onClick={() => ui.toggleQueue()}
+        >
+          <Icon name="queue_music" size={20} />
+        </button>
         <button disabled aria-label="Dispositivos (próximamente)"><Icon name="devices" size={20} /></button>
         <TogetherButton />
         <button aria-label={p.muted ? 'Activar sonido' : 'Silenciar'} title="Volumen" onClick={p.toggleMute}>

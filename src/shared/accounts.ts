@@ -1,4 +1,4 @@
-import type { CollectionResult, HomeResult, LibraryResult, SearchResult, Track } from './music'
+import type { ArtistResult, AudioQuality, CollectionResult, HomeResult, LibraryResult, LyricsResult, SearchResult, StreamInfo, Track } from './music'
 import type {
   ChartResult,
   ChatMessage,
@@ -67,11 +67,22 @@ export interface DezzyApi {
     /** Busca la canción equivalente que se puede reproducir; null si no hay. */
     match(track: Track): Promise<string | null>
     prefetch(videoId: string): void
+    artist(id: string): Promise<ArtistResult | null>
+    /** Id del artista a partir de su nombre; null si no se encuentra. */
+    findArtist(name: string): Promise<string | null>
+    follow(id: string, follow: boolean): Promise<boolean>
+    lyrics(track: Track): Promise<LyricsResult | null>
+    streamInfo(videoId: string): Promise<StreamInfo | null>
+  }
+  prefs: {
+    /** Lo que el proceso principal necesita saber de Ajustes › Reproductor y audio. */
+    player(prefs: { quality?: AudioQuality; historyDays?: number }): void
   }
   history: {
     record(track: Track): void
     top(limit?: number): Promise<PlayCount[]>
     recent(limit?: number): Promise<PlayCount[]>
+    clear(): Promise<void>
   }
   charts: {
     country(code: string, force?: boolean): Promise<ChartResult>

@@ -1,6 +1,7 @@
 import type { Track } from '@shared/music'
 import { formatTime, usePlayer } from '../store/player'
 import { Icon } from './Icon'
+import { trackMenu, useMenu } from './Menu'
 
 interface Props {
   tracks: Track[]
@@ -13,7 +14,9 @@ interface Props {
 export function TrackList({ tracks, onPlay, showAlbum = true, numbered = false }: Props) {
   const current = usePlayer((s) => s.queue[s.index] ?? null)
   const status = usePlayer((s) => s.status)
+  const menu = useMenu()
   return (
+    <>
     <ol className={`tracklist${showAlbum ? '' : ' no-album'}`}>
       {tracks.map((track, i) => {
         const active =
@@ -25,6 +28,7 @@ export function TrackList({ tracks, onPlay, showAlbum = true, numbered = false }
             <button
               className={`track-row${active ? ' active' : ''}`}
               onClick={() => onPlay(i)}
+              onContextMenu={(e) => menu.open(e, trackMenu(track))}
               aria-label={`Reproducir ${track.title}, ${track.artists}`}
               aria-current={active ? 'true' : undefined}
             >
@@ -51,5 +55,7 @@ export function TrackList({ tracks, onPlay, showAlbum = true, numbered = false }
         )
       })}
     </ol>
+    {menu.node}
+    </>
   )
 }

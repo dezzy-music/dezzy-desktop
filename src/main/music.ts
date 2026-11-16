@@ -1,5 +1,6 @@
 import { Innertube, Log, YTNodes } from 'youtubei.js'
 import type {
+  ArtistResult,
   CollectionResult,
   HomeResult,
   LibraryShelf,
@@ -243,4 +244,80 @@ export async function youtubeLibrary(): Promise<LibraryShelf> {
   } catch (error) {
     return { provider: 'youtube', items: [], error: message(error) }
   }
+}
+
+/** Id del artista que mejor encaja con un nombre (los enlaces de la barra sólo tienen el nombre). */
+export async function findArtistId(name: string): Promise<string | null> {
+  const yt = await youtubeClient()
+  const first = name.split(/,| & | feat\. /i)[0]?.trim()
+  if (!first) return null
+  const result = await yt.music.search(first.slice(0, 120), { type: 'artist' })
+  const items = nonNull((result.artists?.contents ?? []).map(toItem))
+  const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+  return (items.find((i) => norm(i.title) === norm(first)) ?? items[0])?.id ?? null
+}
+
+/** El catálogo devuelve «N/A» o vacío cuando no hay biografía. */
+function cleanDescription(text?: string): string {
+  const t = (text ?? '').trim()
+  return /^(n\/a|null|undefined)$/i.test(t) ? '' : t
+}
+
+export async function getArtist(id: string): Promise<ArtistResult> {
+  try {
+    const yt = await youtubeClient()
+    const artist = await yt.music.getArtist(id)
+    const header = artist.header as any
+    const name = header?.title?.toString() ?? ''
+    const thumbs = header?.thumbnail?.contents ?? header?.thumbnail ?? header?.foreground_thumbnail
+    // Para la cabecera se quiere la foto grande, no la de 240 px.
+    const big = Array.isArray(thumbs) && thumbs.length ? [...thumbs].sort((a: Thumb, b: Thumb) => (b.width ?? 0) - (a.width ?? 0))[0].url : null
+    const sub = header?.subscription_button
+    const listeners =
+      header?.monthly_listener_count?.toString?.() ||
+      sub?.subscriber_count_text?.toString?.() ||
+      sub?.short_subscriber_count_text?.toString?.() ||
+      ''
+    let songs: Track[] = []
+    const shelves: MusicSection[] = []
+    for (const section of artist.sections ?? []) {
+      if (section instanceof YTNodes.MusicShelf && !songs.length) {
+        songs = nonNull(section.contents.map((n) => toTrack(n))).slice(0, 10)
+      } else if (section instanceof YTNodes.MusicCarouselShelf) {
+        const items = section.contents.map(toItem).filter((i): i is MusicItem => i !== null)
+        if (items.length) {
+          shelves.push({ title: section.header?.title.toString() ?? '', strapline: null, items })
+        }
+      }
+    }
+    return {
+      ok: true,
+      id,
+      name,
+      thumbnail: big,
+      listeners,
+      description: cleanDescription(header?.description?.toString()),
+      songs,
+      shelves,
+      subscribed: yt.session.logged_in && sub && typeof sub.subscribed === 'boolean' ? sub.subscribed : null,
+    }
+  } catch (error) {
+    return { ok: false, message: message(error) }
+  }
+}
+
+/** Seguir o dejar de seguir con la cuenta vinculada. */
+export async function setArtistSubscribed(id: string, follow: boolean): Promise<boolean> {
+  const yt = await youtubeClient()
+  if (!yt.session.logged_in) return false
+  if (follow) await yt.interact.subscribe(id)
+  else await yt.interact.unsubscribe(id)
+  return true
+}
+
+/** Letra sin tiempos del catálogo; la usamos si LRCLIB no tiene nada. */
+export async function catalogLyrics(videoId: string): Promise<string | null> {
+  const yt = await youtubeClient()
+  const shelf = await yt.music.getLyrics(videoId)
+  return shelf?.description?.toString() || null
 }

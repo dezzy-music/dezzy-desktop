@@ -49,3 +49,16 @@ export function recentTracks(limit = 50): PlayCount[] {
     .sort((a, b) => b.lastPlayed - a.lastPlayed)
     .slice(0, limit)
 }
+
+/** Días que se guarda el historial; 0 = sin límite. Lo fija Ajustes › Reproductor y audio. */
+export function setHistoryDuration(days: number): void {
+  if (!days) return
+  const cutoff = Date.now() - days * 86_400_000
+  const all = file.read()
+  const kept = Object.fromEntries(Object.entries(all).filter(([, v]) => v.lastPlayed >= cutoff))
+  if (Object.keys(kept).length !== Object.keys(all).length) file.write(kept)
+}
+
+export function clearHistory(): void {
+  file.write({})
+}

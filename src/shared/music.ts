@@ -64,3 +64,40 @@ export function mediaUrl(videoId: string): string {
 }
 
 export const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/
+
+/** Página de artista. */
+export type ArtistResult =
+  | {
+      ok: true
+      id: string
+      name: string
+      thumbnail: string | null
+      /** «48,2 M oyentes mensuales» o los suscriptores, lo que dé el catálogo. */
+      listeners: string
+      description: string
+      songs: Track[]
+      shelves: MusicSection[]
+      /** null si no hay cuenta conectada que pueda seguir artistas. */
+      subscribed: boolean | null
+    }
+  | { ok: false; message: string }
+
+export interface LyricLine {
+  /** Segundos. */
+  time: number
+  text: string
+}
+
+export type LyricsResult =
+  | { ok: true; synced: LyricLine[] | null; plain: string | null; source: string }
+  | { ok: false; message: string }
+
+export type AudioQuality = 'auto' | 'high' | 'low' | 'max'
+
+/** Formato con el que suena la canción actual («OPUS • 160 kbps»). */
+export interface StreamInfo {
+  codec: string
+  kbps: number
+  /** Volumen relativo de la canción (dB); sirve para normalizar. */
+  loudnessDb: number | null
+}

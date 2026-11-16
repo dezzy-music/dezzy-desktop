@@ -24,9 +24,12 @@ export function openItem(item: MusicItem): void {
     return
   }
   if (item.type === 'artist') {
-    // La página de artista llega más adelante; mientras, buscamos su música.
-    const ui = useUi.getState()
-    ui.setSearchQuery(item.title)
-    ui.navigate('search')
+    useUi.getState().openArtist({ id: item.id, name: item.title, thumbnail: item.thumbnail })
   }
+}
+
+/** Abre un artista sabiendo sólo el nombre («Karol G, Feid» → Karol G). */
+export function openArtistByName(artists: string): void {
+  const name = artists.split(/,|&| y | feat\.? | ft\.? /i)[0]?.trim()
+  if (name) useUi.getState().openArtist({ id: null, name })
 }

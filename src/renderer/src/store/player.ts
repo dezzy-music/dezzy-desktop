@@ -1,10 +1,12 @@
 import { create } from 'zustand'
-import { mediaUrl, type Track } from '@shared/music'
+import { mediaUrl, type StreamInfo, type Track } from '@shared/music'
+import { settings, useSettings } from './settings'
 
 export type PlayerStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'error'
 export type RepeatMode = 'off' | 'all' | 'one'
 
 const VOLUME_KEY = 'dezzy.player.volume'
+const QUEUE_KEY = 'dezzy.player.queue'
 
 function readVolume(): number {
   try {
@@ -32,6 +34,19 @@ function shuffled<T>(list: T[]): T[] {
   return out
 }
 
+/** Canciones que el usuario metió a mano («Siguiente en la cola»). */
+const manual = new WeakSet<Track>()
+
+export function isManual(track: Track): boolean {
+  return manual.has(track)
+}
+
+export interface SleepTimer {
+  /** Hora (ms) a la que se pausa; null si es «al acabar la canción». */
+  at: number | null
+  endOfTrack: boolean
+}
+
 interface PlayerStore {
   queue: Track[]
   /** Orden original mientras el aleatorio está activo. */
@@ -46,8 +61,13 @@ interface PlayerStore {
   repeat: RepeatMode
   /** Si la cola es una radio automática, se amplía sola al acabar. */
   radio: boolean
+  /** De dónde sale la cola («Desde Para manejar»). */
+  source: string | null
+  /** Formato de lo que suena, para la etiqueta de calidad. */
+  stream: StreamInfo | null
+  sleep: SleepTimer | null
 
-  playTracks(tracks: Track[], start?: number): void
+  playTracks(tracks: Track[], start?: number, source?: string | null): void
   /** Una canción suelta: suena ya y detrás se añade su radio. */
   playRadio(track: Track): void
   playAt(index: number): void
@@ -61,6 +81,13 @@ interface PlayerStore {
   cycleRepeat(): void
   /** Reproducir o pausar sin alternar (lo usa la sala de «Escuchar juntos»). */
   setPlaying(playing: boolean): void
+  playNext(track: Track): void
+  addToQueue(track: Track): void
+  removeAt(index: number): void
+  move(from: number, to: number): void
+  clearQueue(): void
+  /** Minutos, «al acabar la canción» o null para quitarlo. */
+  setSleep(minutes: number | 'end' | null): void
 }
 
 /** Lo que hace el usuario con el reproductor; la sala de «Escuchar juntos» lo reenvía. */
@@ -94,20 +121,125 @@ export function asRemote(fn: () => void): void {
 
 const audio = new Audio()
 audio.preload = 'auto'
-audio.volume = readVolume()
+// El audio puede pasar por Web Audio (saltar silencio); el esquema de medios responde con CORS.
+audio.crossOrigin = 'anonymous'
+
+/* ── Salida: volumen, normalización, dispositivo y Web Audio ── */
+
+let normGain = 1
+let graph: { ctx: AudioContext; gain: GainNode; analyser: AnalyserNode } | null = null
+
+function buildGraph(): void {
+  if (graph) return
+  try {
+    const ctx = new AudioContext()
+    const source = ctx.createMediaElementSource(audio)
+    const gain = ctx.createGain()
+    const analyser = ctx.createAnalyser()
+    analyser.fftSize = 1024
+    source.connect(gain).connect(ctx.destination)
+    source.connect(analyser)
+    graph = { ctx, gain, analyser }
+    applySink()
+  } catch (error) {
+    console.warn('[player] Web Audio no disponible', error)
+  }
+}
+
+function applyOutput(): void {
+  const { volume, muted } = usePlayer.getState()
+  const level = Math.min(1, volume * normGain)
+  if (graph) {
+    audio.volume = 1
+    graph.gain.gain.value = muted ? 0 : level
+  } else {
+    audio.volume = level
+  }
+  audio.muted = muted
+}
+
+function applySink(): void {
+  const id = settings().sinkId
+  const target = (graph?.ctx ?? audio) as unknown as { setSinkId?(id: string): Promise<void> }
+  target.setSinkId?.(id).catch(() => {
+    // El dispositivo ya no existe: se queda el predeterminado.
+  })
+}
+
+function gainFor(info: StreamInfo | null): number {
+  if (!settings().normalize || info?.loudnessDb == null) return 1
+  // Sólo se baja lo que suena más fuerte que la referencia; subir saturaría.
+  return Math.min(1, Math.max(0.2, 10 ** (-info.loudnessDb / 20)))
+}
+
+/* ── Cola persistente ── */
+
+interface SavedQueue {
+  queue: Track[]
+  index: number
+  position: number
+  source: string | null
+  manual: number[]
+}
+
+function readSaved(): SavedQueue | null {
+  if (!settings().persistentQueue) return null
+  try {
+    const raw = JSON.parse(localStorage.getItem(QUEUE_KEY) ?? 'null') as SavedQueue | null
+    if (!raw || !Array.isArray(raw.queue) || !raw.queue.length) return null
+    const index = Math.min(Math.max(0, raw.index | 0), raw.queue.length - 1)
+    for (const i of raw.manual ?? []) if (raw.queue[i]) manual.add(raw.queue[i])
+    return { ...raw, index, position: Number(raw.position) || 0 }
+  } catch {
+    return null
+  }
+}
+
+let lastSave = 0
+function saveQueue(force = false): void {
+  const now = Date.now()
+  if (!force && now - lastSave < 4000) return
+  lastSave = now
+  try {
+    if (!settings().persistentQueue) {
+      localStorage.removeItem(QUEUE_KEY)
+      return
+    }
+    const { queue, index, position, source } = usePlayer.getState()
+    // Se guarda un tramo alrededor de lo que suena para no llenar el almacenamiento.
+    const from = Math.max(0, index - 20)
+    const slice = queue.slice(from, from + 300)
+    const saved: SavedQueue = {
+      queue: slice,
+      index: index - from,
+      position,
+      source,
+      manual: slice.flatMap((t, i) => (manual.has(t) ? [i] : [])),
+    }
+    localStorage.setItem(QUEUE_KEY, JSON.stringify(saved))
+  } catch {
+    // Sin almacenamiento: la cola no se recupera al volver a abrir.
+  }
+}
+
+const saved = readSaved()
+/** Posición a la que volver cuando se pulsa reproducir tras recuperar la cola. */
+let resumeAt: number | null = saved?.position ?? null
 
 /** Evita que una resolución lenta pise a una canción elegida después. */
 let loadToken = 0
 
 export const usePlayer = create<PlayerStore>((set, get) => {
-  async function load(index: number): Promise<void> {
+  async function load(index: number, startAt = 0): Promise<void> {
     const { queue } = get()
     const track = queue[index]
     if (!track) return
     const token = ++loadToken
-    set({ index, status: 'loading', error: null, position: 0, duration: track.duration ?? 0 })
+    resumeAt = null
+    set({ index, status: 'loading', error: null, position: startAt, duration: track.duration ?? 0, stream: null })
     updateMediaSession(track)
     emit({ type: 'change_track', track, queue: queue.slice(index + 1, index + 51) })
+    saveQueue(true)
     const fromRoom = remote
 
     let videoId = track.videoId
@@ -121,12 +253,18 @@ export const usePlayer = create<PlayerStore>((set, get) => {
       }
       // Se guarda el emparejamiento para no repetir la búsqueda.
       const updated = [...get().queue]
-      updated[index] = { ...track, videoId }
+      const matched = { ...track, videoId }
+      if (manual.has(track)) manual.add(matched)
+      updated[index] = matched
       set({ queue: updated })
     }
 
+    audio.playbackRate = 1
     audio.src = mediaUrl(videoId)
+    if (startAt > 0) audio.currentTime = startAt
     try {
+      // Sin await: si Chromium no deja reanudar el contexto, el audio no debe quedarse esperando.
+      if (graph?.ctx.state === 'suspended') void graph.ctx.resume().catch(() => undefined)
       await audio.play()
     } catch (error) {
       if (token !== loadToken) return
@@ -142,9 +280,15 @@ export const usePlayer = create<PlayerStore>((set, get) => {
     remote = false
     prefetchNext()
     if (get().radio && index >= get().queue.length - 2) void extendRadio()
+    const info = await window.dezzy.music.streamInfo(videoId).catch(() => null)
+    if (token !== loadToken) return
+    normGain = gainFor(info)
+    set({ stream: info })
+    applyOutput()
   }
 
   function skipAfterError(token: number): void {
+    if (!settings().autoSkip) return
     setTimeout(() => {
       if (token !== loadToken) return
       const { index, queue } = get()
@@ -168,12 +312,40 @@ export const usePlayer = create<PlayerStore>((set, get) => {
     if (fresh.length) set({ queue: [...get().queue, ...fresh] })
   }
 
+  /** Inserta en la cola sin mover lo que suena; con aleatorio, también al final del orden original. */
+  function insert(track: Track, at: number): void {
+    const item = { ...track }
+    manual.add(item)
+    const { queue, original, index } = get()
+    if (index < 0 || !queue.length) {
+      set({ queue: [item], original: null, radio: false, source: null })
+      void load(0)
+      return
+    }
+    const next = [...queue]
+    next.splice(at, 0, item)
+    set({ queue: next, original: original ? [...original, item] : null })
+    saveQueue(true)
+    if (at === index + 1) prefetchNext()
+  }
+
   audio.addEventListener('playing', () => set({ status: 'playing', error: null }))
   audio.addEventListener('pause', () => {
-    if (get().status === 'playing') set({ status: 'paused' })
+    // También al pausar mientras carga; si no, el spinner se queda para siempre.
+    const { status } = get()
+    if (status === 'playing' || status === 'loading') set({ status: 'paused' })
+    saveQueue(true)
   })
   audio.addEventListener('waiting', () => set({ status: 'loading' }))
-  audio.addEventListener('timeupdate', () => set({ position: audio.currentTime }))
+  audio.addEventListener('timeupdate', () => {
+    set({ position: audio.currentTime })
+    saveQueue()
+    const { sleep } = get()
+    if (sleep?.at && Date.now() >= sleep.at) {
+      audio.pause()
+      set({ sleep: null, status: 'paused' })
+    }
+  })
   audio.addEventListener('durationchange', () => {
     if (Number.isFinite(audio.duration)) set({ duration: audio.duration })
   })
@@ -183,7 +355,11 @@ export const usePlayer = create<PlayerStore>((set, get) => {
     skipAfterError(loadToken)
   })
   audio.addEventListener('ended', () => {
-    const { repeat, index, queue } = get()
+    const { repeat, index, queue, sleep } = get()
+    if (sleep?.endOfTrack) {
+      set({ sleep: null, status: 'paused', position: 0 })
+      return
+    }
     if (repeat === 'one') {
       audio.currentTime = 0
       void audio.play()
@@ -197,26 +373,29 @@ export const usePlayer = create<PlayerStore>((set, get) => {
   })
 
   return {
-    queue: [],
+    queue: saved?.queue ?? [],
     original: null,
-    index: -1,
-    status: 'idle',
+    index: saved ? saved.index : -1,
+    status: saved ? 'paused' : 'idle',
     error: null,
-    position: 0,
-    duration: 0,
-    volume: audio.volume,
+    position: saved?.position ?? 0,
+    duration: saved?.queue[saved.index]?.duration ?? 0,
+    volume: readVolume(),
     muted: false,
     repeat: 'off',
     radio: false,
+    source: saved?.source ?? null,
+    stream: null,
+    sleep: null,
 
-    playTracks(tracks, start = 0) {
+    playTracks(tracks, start = 0, source = null) {
       if (!tracks.length) return
-      set({ queue: tracks, original: null, radio: false })
+      set({ queue: tracks, original: null, radio: false, source })
       void load(Math.min(Math.max(start, 0), tracks.length - 1))
     },
 
     playRadio(track) {
-      set({ queue: [track], original: null, radio: true })
+      set({ queue: [track], original: null, radio: true, source: `Radio de ${track.title}` })
       void load(0).then(() => extendRadio())
     },
 
@@ -227,9 +406,17 @@ export const usePlayer = create<PlayerStore>((set, get) => {
     toggle() {
       const { status, index, queue } = get()
       if (index < 0 || !queue.length) return
+      // Cola recuperada al abrir: todavía no hay audio cargado.
+      if (!audio.src) {
+        void load(index, resumeAt ?? 0)
+        return
+      }
       if (status === 'playing' || status === 'loading') audio.pause()
       else if (status === 'error') void load(index)
-      else void audio.play().catch(() => undefined)
+      else {
+        if (graph?.ctx.state === 'suspended') void graph.ctx.resume()
+        void audio.play().catch(() => undefined)
+      }
       if (status === 'playing') set({ status: 'paused' })
       const playing = status === 'playing' || status === 'loading'
       emit({ type: playing ? 'pause' : 'play', position: audio.currentTime })
@@ -263,6 +450,11 @@ export const usePlayer = create<PlayerStore>((set, get) => {
 
     seek(seconds) {
       if (!Number.isFinite(seconds)) return
+      if (!audio.src) {
+        resumeAt = Math.max(0, seconds)
+        set({ position: resumeAt })
+        return
+      }
       audio.currentTime = Math.max(0, seconds)
       set({ position: audio.currentTime })
       emit({ type: 'seek', position: audio.currentTime })
@@ -270,15 +462,14 @@ export const usePlayer = create<PlayerStore>((set, get) => {
 
     setVolume(volume) {
       const v = Math.min(1, Math.max(0, volume))
-      audio.volume = v
-      audio.muted = v === 0
       saveVolume(v || 0.8)
       set({ volume: v, muted: v === 0 })
+      applyOutput()
     },
 
     toggleMute() {
-      audio.muted = !audio.muted
-      set({ muted: audio.muted })
+      set({ muted: !get().muted })
+      applyOutput()
     },
 
     toggleShuffle() {
@@ -298,8 +489,108 @@ export const usePlayer = create<PlayerStore>((set, get) => {
       const order: RepeatMode[] = ['off', 'all', 'one']
       set({ repeat: order[(order.indexOf(get().repeat) + 1) % order.length] })
     },
+
+    playNext(track) {
+      insert(track, get().index + 1)
+    },
+
+    addToQueue(track) {
+      // Detrás de lo que ya se añadió a mano, delante del resto.
+      const { queue, index } = get()
+      let at = index + 1
+      while (at < queue.length && manual.has(queue[at])) at++
+      insert(track, at)
+    },
+
+    removeAt(i) {
+      const { queue, index, original } = get()
+      if (i === index || !queue[i]) return
+      const gone = queue[i]
+      set({
+        queue: queue.filter((_, k) => k !== i),
+        index: i < index ? index - 1 : index,
+        original: original ? original.filter((t) => t !== gone) : null,
+      })
+      saveQueue(true)
+      if (i === index + 1) prefetchNext()
+    },
+
+    move(from, to) {
+      const { queue, index } = get()
+      if (from === to || !queue[from] || to < 0 || to >= queue.length) return
+      const next = [...queue]
+      const [item] = next.splice(from, 1)
+      next.splice(to, 0, item)
+      let newIndex = index
+      if (from === index) newIndex = to
+      else if (from < index && to >= index) newIndex = index - 1
+      else if (from > index && to <= index) newIndex = index + 1
+      set({ queue: next, index: newIndex })
+      saveQueue(true)
+      prefetchNext()
+    },
+
+    clearQueue() {
+      const { queue, index } = get()
+      const current = queue[index]
+      if (!current) {
+        set({ queue: [], index: -1, original: null, radio: false, source: null, status: 'idle' })
+      } else {
+        set({ queue: [current], index: 0, original: null, radio: false })
+      }
+      saveQueue(true)
+    },
+
+    setSleep(minutes) {
+      if (minutes === null) set({ sleep: null })
+      else if (minutes === 'end') set({ sleep: { at: null, endOfTrack: true } })
+      else set({ sleep: { at: Date.now() + minutes * 60_000, endOfTrack: false } })
+    },
   }
 })
+
+applyOutput()
+applySink()
+if (settings().skipSilence) buildGraph()
+
+useSettings.subscribe((s, prev) => {
+  if (s.sinkId !== prev.sinkId) applySink()
+  if (s.skipSilence && !prev.skipSilence) buildGraph()
+  if (s.normalize !== prev.normalize) {
+    normGain = gainFor(usePlayer.getState().stream)
+    applyOutput()
+  }
+  if (s.persistentQueue !== prev.persistentQueue) saveQueue(true)
+})
+
+/* ── Saltar silencio: acelera los silencios del principio y pasa de canción en los del final ── */
+{
+  const buf = new Float32Array(1024)
+  let silentFor = 0
+  setInterval(() => {
+    const p = usePlayer.getState()
+    if (!graph || !settings().skipSilence || p.status !== 'playing') {
+      if (audio.playbackRate !== 1) audio.playbackRate = 1
+      silentFor = 0
+      return
+    }
+    graph.analyser.getFloatTimeDomainData(buf)
+    let sum = 0
+    for (const v of buf) sum += v * v
+    const silent = Math.sqrt(sum / buf.length) < 0.003
+    const pos = audio.currentTime
+    const left = (audio.duration || p.duration) - pos
+    silentFor = silent ? silentFor + 150 : 0
+    if (silent && pos < 30) audio.playbackRate = 8
+    else if (audio.playbackRate !== 1) audio.playbackRate = 1
+    if (silentFor >= 1500 && left > 0 && left < 30 && p.repeat !== 'one') {
+      silentFor = 0
+      p.next()
+    }
+  }, 150)
+}
+
+window.addEventListener('beforeunload', () => saveQueue(true))
 
 /** Teclas multimedia y control desde Windows/macOS. */
 function updateMediaSession(track: Track): void {
@@ -319,6 +610,11 @@ if ('mediaSession' in navigator) {
   navigator.mediaSession.setActionHandler('nexttrack', () => s().next())
   navigator.mediaSession.setActionHandler('previoustrack', () => s().prev())
   navigator.mediaSession.setActionHandler('seekto', (d) => d.seekTime != null && s().seek(d.seekTime))
+}
+
+/** Tiempo exacto del audio (timeupdate sólo llega unas 4 veces por segundo). */
+export function audioTime(): number {
+  return audio.currentTime
 }
 
 export function currentTrack(state: Pick<PlayerStore, 'queue' | 'index'>): Track | null {

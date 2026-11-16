@@ -1,0 +1,215 @@
+/**
+ * Paletas y tema. Mismos nombres y colores semilla que PalettePickerScreen en Android. A partir
+ * de la semilla se rehacen todas las variables de color de theme.css, en oscuro o en claro.
+ */
+import { currentTrack, usePlayer } from '../store/player'
+import { settings, useSettings, type Settings } from '../store/settings'
+
+export const PALETTES: [string, string][] = [
+  ['Por defecto', '#ED5564'], ['Azul Océano', '#4A90D9'], ['Ártico', '#00BFFF'], ['Medianoche', '#2C3E50'],
+  ['Azul Cielo', '#87CEEB'], ['Cobalto', '#0047AB'], ['Eléctrico', '#7DF9FF'], ['Esmeralda', '#2ECC71'],
+  ['Ola Verde Azulada', '#1ABC9C'], ['Bosque', '#228B22'], ['Menta', '#98FF98'], ['Oliva', '#808000'],
+  ['Salvia', '#9CAF88'], ['Atardecer', '#E67E22'], ['Dorado', '#F39C12'], ['Ámbar', '#FFBF00'],
+  ['Mandarina', '#FF9800'], ['Durazno', '#FFDAB9'], ['Naranja Mango', '#FF8243'], ['Púrpura Real', '#9B59B6'],
+  ['Lavanda', '#B39DDB'], ['Uva', '#6B5B95'], ['Violeta', '#EE82EE'], ['Ametista', '#9966CC'],
+  ['Ultravioleta', '#645394'], ['Cerezos', '#FFB7C5'], ['Cuarzo Rosa', '#F7CAC9'], ['Magenta', '#FF00FF'],
+  ['Rosa Fuerte', '#FF69B4'], ['Rubor', '#DE5D83'], ['Coral', '#FF7F50'], ['Chicle', '#FFC1CC'],
+  ['Carmesí', '#DC143C'], ['Vino', '#722F37'], ['Rubí', '#E0115F'], ['Escarlata', '#FF2400'],
+  ['Carbón', '#36454F'], ['Plateado', '#C0C0C0'], ['Pizarra', '#708090'], ['Grafito', '#474747'],
+  ['Terracota', '#E2725B'], ['Café', '#6F4E37'], ['Moca', '#967969'], ['Arena', '#C2B280'],
+  ['Arcilla', '#B66A50'], ['Rosa Pastel', '#FFD1DC'], ['Azul Pastel', '#AEC6CF'], ['Verde Pastel', '#77DD77'],
+  ['Amarillo Pastel', '#FDFD96'], ['Purpura Pastel', '#B19CD9'], ['Verde Neón', '#39FF14'], ['Rosa Neón', '#FF10F0'],
+  ['Azul Neón', '#00F5FF'], ['Naranja Neón', '#FF5F1F'], ['Ciberpunk', '#FF00FF'], ['Synthwave', '#FF6EC7'],
+  ['Océano', '#006994'], ['Bosque Profundo', '#0B3D0B'], ['Otoño', '#D2691E'], ['Invierno', '#ADD8E6'],
+  ['Primavera', '#98FB98'], ['Verano', '#FFD700'], ['Crepúsculo', '#4B0082'], ['Aurora', '#00FF7F'],
+  ['Dulce', '#FF69B4'], ['Arco Iris', '#FF0000'],
+]
+
+export function paletteSeed(name: string): string {
+  return PALETTES.find(([n]) => n === name)?.[1] ?? PALETTES[0][1]
+}
+
+function hexToHsl(hex: string): [number, number, number] {
+  const n = parseInt(hex.slice(1), 16)
+  const r = ((n >> 16) & 255) / 255
+  const g = ((n >> 8) & 255) / 255
+  const b = (n & 255) / 255
+  const max = Math.max(r, g, b)
+  const min = Math.min(r, g, b)
+  const l = (max + min) / 2
+  if (max === min) return [0, 0, l]
+  const d = max - min
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min)
+  const h = max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4
+  return [h * 60, s, l]
+}
+
+const hsl = (h: number, s: number, l: number) =>
+  `hsl(${Math.round(((h % 360) + 360) % 360)} ${Math.round(Math.min(1, s) * 100)}% ${Math.round(l * 100)}%)`
+
+/** Esquema tipo Material 3: tonos fijos por rol, matiz y croma de la semilla. */
+export function schemeFrom(seed: string, dark: boolean, pureBlack: boolean): Record<string, string> {
+  const [h, s0] = hexToHsl(seed)
+  // Las semillas grises (Plateado, Grafito…) se quedan casi neutras.
+  const s = Math.max(s0, 0.08)
+  const c = (v: number) => Math.min(s, v)
+  const n = Math.min(s * 0.35, 0.16)
+  if (dark) {
+    const base = pureBlack ? 0 : 0.075
+    return {
+      '--primary': hsl(h, c(0.95), 0.83),
+      '--on-primary': hsl(h, c(0.7), 0.22),
+      '--primary-container': hsl(h, c(0.5), 0.32),
+      '--on-primary-container': hsl(h, c(0.95), 0.92),
+      '--secondary-container': hsl(h, c(0.2), 0.3),
+      '--on-secondary-container': hsl(h, c(0.6), 0.92),
+      '--tertiary': hsl(h + 50, c(0.55), 0.78),
+      '--surface': pureBlack ? '#000' : hsl(h, n, base),
+      '--surface-low': hsl(h, n, base + 0.03),
+      '--surface-container': hsl(h, n, base + 0.045),
+      '--surface-high': hsl(h, n, base + 0.08),
+      '--surface-highest': hsl(h, n, base + 0.115),
+      '--on-surface': hsl(h, n, 0.91),
+      '--on-surface-variant': hsl(h, n, 0.8),
+      '--outline': hsl(h, n * 0.7, 0.59),
+      '--outline-variant': hsl(h, n, 0.29),
+    }
+  }
+  return {
+    '--primary': hsl(h, c(0.7), 0.4),
+    '--on-primary': '#fff',
+    '--primary-container': hsl(h, c(0.95), 0.9),
+    '--on-primary-container': hsl(h, c(0.8), 0.14),
+    '--secondary-container': hsl(h, c(0.4), 0.9),
+    '--on-secondary-container': hsl(h, c(0.4), 0.15),
+    '--tertiary': hsl(h + 50, c(0.5), 0.36),
+    '--surface': hsl(h, n, 0.98),
+    '--surface-low': hsl(h, n, 0.955),
+    '--surface-container': hsl(h, n, 0.94),
+    '--surface-high': hsl(h, n, 0.92),
+    '--surface-highest': hsl(h, n, 0.895),
+    '--on-surface': hsl(h, n, 0.11),
+    '--on-surface-variant': hsl(h, n, 0.3),
+    '--outline': hsl(h, n * 0.7, 0.48),
+    '--outline-variant': hsl(h, n, 0.8),
+    '--success': '#2e7d4a',
+    '--error': '#ba1a1a',
+  }
+}
+
+const systemDark = window.matchMedia('(prefers-color-scheme: dark)')
+
+export function isDark(s: Pick<Settings, 'theme'>): boolean {
+  return s.theme === 'dark' || (s.theme === 'system' && systemDark.matches)
+}
+
+/** Color dominante de la portada, sacado de una miniatura de 24×24. */
+const dominantCache = new Map<string, string | null>()
+export function dominantColor(src: string): Promise<string | null> {
+  if (dominantCache.has(src)) return Promise.resolve(dominantCache.get(src) ?? null)
+  return new Promise((resolve) => {
+    const img = new Image()
+    img.crossOrigin = 'anonymous'
+    img.referrerPolicy = 'no-referrer'
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas')
+        canvas.width = canvas.height = 24
+        const ctx = canvas.getContext('2d', { willReadFrequently: true })
+        if (!ctx) throw new Error('sin canvas')
+        ctx.drawImage(img, 0, 0, 24, 24)
+        const data = ctx.getImageData(0, 0, 24, 24).data
+        // Se premia la saturación para no quedarse con el gris del fondo.
+        let best = { score: -1, r: 0, g: 0, b: 0 }
+        const buckets = new Map<number, { n: number; r: number; g: number; b: number }>()
+        for (let i = 0; i < data.length; i += 4) {
+          const [r, g, b] = [data[i], data[i + 1], data[i + 2]]
+          const key = ((r >> 5) << 6) | ((g >> 5) << 3) | (b >> 5)
+          const e = buckets.get(key) ?? { n: 0, r: 0, g: 0, b: 0 }
+          e.n++
+          e.r += r
+          e.g += g
+          e.b += b
+          buckets.set(key, e)
+        }
+        for (const e of buckets.values()) {
+          const r = e.r / e.n
+          const g = e.g / e.n
+          const b = e.b / e.n
+          const max = Math.max(r, g, b)
+          const sat = max ? (max - Math.min(r, g, b)) / max : 0
+          const score = e.n * (0.25 + sat) * (max > 30 ? 1 : 0.2)
+          if (score > best.score) best = { score, r, g, b }
+        }
+        const hex = '#' + [best.r, best.g, best.b].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')
+        dominantCache.set(src, hex)
+        resolve(hex)
+      } catch {
+        dominantCache.set(src, null)
+        resolve(null)
+      }
+    }
+    img.onerror = () => resolve(null)
+    img.src = src
+  })
+}
+
+let applied = ''
+let dynamicSeed: string | null = null
+
+function apply(): void {
+  const s = settings()
+  const dark = isDark(s)
+  const seed = (s.dynamicColor && dynamicSeed) || paletteSeed(s.palette)
+  const root = document.documentElement
+  const key = `${seed}|${dark}|${s.pureBlack}`
+  root.dataset.theme = dark ? 'dark' : 'light'
+  root.dataset.slider = s.slider
+  root.dataset.noblur = String(s.disableBlur)
+  root.style.colorScheme = dark ? 'dark' : 'light'
+  if (key === applied) return
+  applied = key
+  root.classList.add('theme-anim')
+  // El tema por defecto en oscuro es el de theme.css, ajustado a mano.
+  const vars = seed === PALETTES[0][1] && dark && !s.pureBlack ? {} : schemeFrom(seed, dark, s.pureBlack)
+  for (const name of [...root.style].filter((p) => p.startsWith('--'))) root.style.removeProperty(name)
+  for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v)
+  window.setTimeout(() => root.classList.remove('theme-anim'), 450)
+}
+
+async function followCover(): Promise<void> {
+  const s = settings()
+  const thumb = currentTrack(usePlayer.getState())?.thumbnail
+  if (!s.dynamicColor || !thumb) {
+    if (dynamicSeed) {
+      dynamicSeed = null
+      apply()
+    }
+    return
+  }
+  const color = await dominantColor(thumb)
+  if (thumb !== currentTrack(usePlayer.getState())?.thumbnail) return
+  dynamicSeed = color
+  apply()
+}
+
+/** Arranca el tema: lo aplica ya y lo rehace cuando cambian los ajustes, el sistema o la portada. */
+export function initTheme(): void {
+  if (settings().randomPalette) {
+    const [name] = PALETTES[Math.floor(Math.random() * PALETTES.length)]
+    useSettings.getState().set('palette', name)
+  }
+  apply()
+  useSettings.subscribe((s, prev) => {
+    if (s.dynamicColor !== prev.dynamicColor) void followCover()
+    apply()
+  })
+  systemDark.addEventListener('change', apply)
+  let lastThumb: string | null | undefined
+  usePlayer.subscribe((p) => {
+    const thumb = currentTrack(p)?.thumbnail
+    if (thumb === lastThumb) return
+    lastThumb = thumb
+    void followCover()
+  })
+}

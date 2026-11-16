@@ -1,6 +1,9 @@
 import { useEffect } from 'react'
 import { PlayerBar, Sidebar, TitleBar } from './components/Layout'
+import { ArtistScreen } from './screens/Artist'
 import { CollectionScreen } from './screens/Collection'
+import { NowPlaying } from './components/NowPlaying'
+import { QueuePanel } from './components/QueuePanel'
 import { HomeScreen } from './screens/Home'
 import { LibraryScreen } from './screens/Library'
 import { SearchScreen } from './screens/Search'
@@ -21,6 +24,8 @@ export function App() {
   const onboardingDone = useUi((s) => s.onboardingDone)
   const route = useUi((s) => s.route)
   const navigate = useUi((s) => s.navigate)
+  const queueOpen = useUi((s) => s.queueOpen)
+  const nowPlaying = useUi((s) => s.nowPlaying)
 
   useEffect(() => init(), [init])
   const initTogether = useTogether((s) => s.init)
@@ -59,6 +64,7 @@ export function App() {
           {route === 'search' && <SearchScreen />}
           {route === 'library' && <LibraryScreen />}
           {route === 'collection' && <CollectionScreen />}
+          {route === 'artist' && <ArtistScreen />}
           {route === 'settings' && <SettingsScreen />}
           {route === 'map' && <MapScreen />}
           {route === 'rankings' && <RankingsScreen />}
@@ -66,8 +72,10 @@ export function App() {
           {route === 'together' && <TogetherScreen />}
           {route === 'downloads' && <DownloadsScreen />}
         </main>
+        {queueOpen && <QueuePanel />}
       </div>
       <PlayerBar />
+      {nowPlaying && <NowPlaying />}
     </div>
   )
 }

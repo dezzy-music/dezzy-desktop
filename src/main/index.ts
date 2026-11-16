@@ -4,9 +4,11 @@ import type { AccountProfile } from '@shared/accounts'
 import { clearAccounts, getAccount, publicState, replaceAccounts, setAccount, type StoredAccount } from './accountStore'
 import { cancel as cancelLink, initLink, linkState, start as startLink, type LinkedSessions } from './link'
 import { youtubeProfile } from './providers/youtube'
-import { getCollection, getHome, getUpNext, matchTrack, search, youtubeLibrary } from './music'
+import { findArtistId, getArtist, getCollection, getHome, getUpNext, matchTrack, search, setArtistSubscribed, youtubeLibrary } from './music'
+import { getLyrics } from './lyrics'
+import { clearHistory, setHistoryDuration } from './history'
 import { spotifyCollection, spotifyLibrary, spotifyProfile } from './providers/spotifyApi'
-import { handleMediaScheme, prefetchStream, registerMediaScheme, setLocalSource } from './stream'
+import { handleMediaScheme, prefetchStream, registerMediaScheme, setLocalSource, setQuality, streamInfo } from './stream'
 import { shutdownPoToken } from './potoken'
 import { VIDEO_ID_RE, type CollectionResult, type LibraryResult, type Track } from '@shared/music'
 import { closeMapPool } from './p2pmap'
@@ -147,6 +149,48 @@ function registerIpc(): void {
 
   ipcMain.on('music:prefetch', (event, videoId: unknown) => {
     if (fromMainWindow(event) && typeof videoId === 'string') prefetchStream(videoId)
+  })
+
+  ipcMain.handle('music:artist', (event, id: unknown) => {
+    if (!fromMainWindow(event) || typeof id !== 'string' || !/^[A-Za-z0-9_-]{2,64}$/.test(id)) return null
+    return getArtist(id)
+  })
+
+  ipcMain.handle('music:findArtist', (event, name: unknown) => {
+    if (!fromMainWindow(event) || typeof name !== 'string' || !name.trim()) return null
+    return findArtistId(name.slice(0, 200)).catch(() => null)
+  })
+
+  ipcMain.handle('music:follow', (event, id: unknown, follow: unknown) => {
+    if (!fromMainWindow(event) || typeof id !== 'string' || !/^[A-Za-z0-9_-]{2,64}$/.test(id)) return false
+    return setArtistSubscribed(id, follow === true).catch(() => false)
+  })
+
+  ipcMain.handle('music:lyrics', (event, track: Track | undefined) => {
+    if (!fromMainWindow(event) || typeof track?.title !== 'string') return null
+    return getLyrics({
+      videoId: typeof track.videoId === 'string' && VIDEO_ID_RE.test(track.videoId) ? track.videoId : null,
+      title: track.title.slice(0, 200),
+      artists: typeof track.artists === 'string' ? track.artists.slice(0, 200) : '',
+      album: typeof track.album === 'string' ? track.album.slice(0, 200) : null,
+      duration: typeof track.duration === 'number' && Number.isFinite(track.duration) ? track.duration : null,
+    })
+  })
+
+  ipcMain.handle('music:streamInfo', (event, videoId: unknown) => {
+    if (!fromMainWindow(event) || typeof videoId !== 'string' || !VIDEO_ID_RE.test(videoId)) return null
+    return streamInfo(videoId)
+  })
+
+  ipcMain.on('prefs:player', (event, prefs: unknown) => {
+    if (!fromMainWindow(event) || !prefs || typeof prefs !== 'object') return
+    const p = prefs as { quality?: unknown; historyDays?: unknown }
+    if (p.quality === 'auto' || p.quality === 'high' || p.quality === 'low' || p.quality === 'max') setQuality(p.quality)
+    if (typeof p.historyDays === 'number' && p.historyDays >= 0 && p.historyDays <= 3650) setHistoryDuration(p.historyDays)
+  })
+
+  ipcMain.handle('history:clear', (event) => {
+    if (fromMainWindow(event)) clearHistory()
   })
 
   ipcMain.handle('shell:openExternal', async (event, url: unknown) => {

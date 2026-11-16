@@ -11,7 +11,7 @@ import { Innertube, Platform } from 'youtubei.js'
 import type { Types } from 'youtubei.js'
 
 type InnerTubeClient = Types.InnerTubeClient
-import { MEDIA_SCHEME, VIDEO_ID_RE } from '@shared/music'
+import { MEDIA_SCHEME, VIDEO_ID_RE, type AudioQuality, type StreamInfo } from '@shared/music'
 import { evalInSandbox, mintPoToken, resetPoToken } from './potoken'
 
 /** Orden de clientes: el primero es el que funciona hoy; los demás, por si YouTube cambia. */
@@ -24,6 +24,25 @@ interface Resolved {
   mime: string
   length: number
   expiresAt: number
+  codec: string
+  kbps: number
+  loudnessDb: number | null
+}
+
+/** Calidad elegida en Ajustes › Reproductor y audio. «Máxima» usará el lossless cuando exista. */
+let quality: AudioQuality = 'auto'
+
+export function setQuality(q: AudioQuality): void {
+  if (q === quality) return
+  quality = q
+  // Lo ya resuelto se pidió con la calidad anterior.
+  cache.clear()
+}
+
+/** Formato de una canción ya resuelta, para la etiqueta del reproductor. */
+export function streamInfo(videoId: string): StreamInfo | null {
+  const r = cache.get(videoId)
+  return r ? { codec: r.codec, kbps: r.kbps, loudnessDb: r.loudnessDb } : null
 }
 
 let session: { yt: Promise<Innertube>; createdAt: number } | null = null
@@ -73,16 +92,27 @@ async function tryClient(yt: Innertube, videoId: string, client: InnerTubeClient
   const formats = info.streaming_data?.adaptive_formats ?? []
   const audio = formats
     .filter((f) => f.has_audio && !f.has_video)
-    // Chromium reproduce Opus/WebM y AAC/MP4; preferimos más bitrate.
+    // Chromium reproduce Opus/WebM y AAC/MP4; por defecto, el de más bitrate.
     .sort((a, b) => b.bitrate - a.bitrate)
-  const format = audio[0]
+  // «Baja» ahorra datos con el más ligero; «Alta» se queda por debajo de 200 kbps.
+  const format =
+    quality === 'low' ? audio[audio.length - 1] : quality === 'high' ? (audio.find((f) => f.bitrate <= 200_000) ?? audio[0]) : audio[0]
   if (!format) return null
   let url = format.url && client === 'IOS' ? format.url : await format.decipher(yt.session.player)
   if (!url) return null
   if (!/[?&]pot=/.test(url)) url += `&pot=${encodeURIComponent(pot)}`
   const length = format.content_length ?? 0
   if (!(await probe(url, length))) return null
-  return { url, mime: format.mime_type.split(';')[0] || 'audio/webm', length, expiresAt: expiryOf(url) }
+  const codec = /codecs="?([a-z0-9]+)/i.exec(format.mime_type)?.[1] ?? format.mime_type.split('/')[1] ?? ''
+  return {
+    url,
+    mime: format.mime_type.split(';')[0] || 'audio/webm',
+    length,
+    expiresAt: expiryOf(url),
+    codec: (codec.startsWith('mp4a') ? 'AAC' : codec).toUpperCase(),
+    kbps: Math.round((format.average_bitrate ?? format.bitrate) / 1000),
+    loudnessDb: typeof format.loudness_db === 'number' ? format.loudness_db : null,
+  }
 }
 
 async function resolveFresh(videoId: string, retried = false): Promise<Resolved> {
@@ -133,7 +163,7 @@ export function prefetchStream(videoId: string): void {
 /** Debe llamarse antes de `app.ready`. */
 export function registerMediaScheme(): void {
   protocol.registerSchemesAsPrivileged([
-    { scheme: MEDIA_SCHEME, privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true } },
+    { scheme: MEDIA_SCHEME, privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, corsEnabled: true } },
   ])
 }
 
@@ -157,7 +187,12 @@ export function handleMediaScheme(): void {
     const videoId = pathname.replace(/^\//, '')
     if (host !== 'track' || !VIDEO_ID_RE.test(videoId)) return new Response(null, { status: 404 })
     const local = localSource?.(videoId, request.headers.get('Range'))
-    if (local) return local
+    if (local) {
+      // El audio pasa por Web Audio (saltar silencio), que pide CORS.
+      const headers = new Headers(local.headers)
+      headers.set('access-control-allow-origin', '*')
+      return new Response(local.body, { status: local.status, headers })
+    }
     const range = request.headers.get('Range') ?? 'bytes=0-'
     try {
       let upstream = await fetchUpstream(videoId, range, false)
@@ -173,6 +208,7 @@ export function handleMediaScheme(): void {
       }
       headers.set('content-type', resolved?.mime ?? upstream.headers.get('content-type') ?? 'audio/webm')
       headers.set('accept-ranges', 'bytes')
+      headers.set('access-control-allow-origin', '*')
       return new Response(upstream.body, { status: upstream.status, headers })
     } catch (error) {
       console.error('[dezzy-media]', videoId, error)

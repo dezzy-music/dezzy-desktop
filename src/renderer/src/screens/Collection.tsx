@@ -61,7 +61,7 @@ export function CollectionScreen() {
               </small>
             )}
             <div className="collection-actions">
-              <button className="btn filled" disabled={!ok?.tracks.length} onClick={() => ok && playTracks(ok.tracks, 0)}>
+              <button className="btn filled" disabled={!ok?.tracks.length} onClick={() => ok && playTracks(ok.tracks, 0, ok.title)}>
                 <Icon name="play_arrow" filled /> Reproducir
               </button>
               <button
@@ -69,7 +69,7 @@ export function CollectionScreen() {
                 disabled={!ok?.tracks.length}
                 onClick={() => {
                   if (!ok) return
-                  playTracks(ok.tracks, Math.floor(Math.random() * ok.tracks.length))
+                  playTracks(ok.tracks, Math.floor(Math.random() * ok.tracks.length), ok.title)
                   toggleShuffle()
                 }}
               >
@@ -102,7 +102,7 @@ export function CollectionScreen() {
             tracks={ok.tracks}
             numbered={ok.kind === 'album'}
             showAlbum={ok.kind !== 'album'}
-            onPlay={(i) => playTracks(ok.tracks, i)}
+            onPlay={(i) => playTracks(ok.tracks, i, ok.title)}
           />
         )}
       </div>

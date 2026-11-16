@@ -36,11 +36,20 @@ const api: DezzyApi = {
     upNext: (videoId) => ipcRenderer.invoke('music:upNext', videoId),
     match: (track) => ipcRenderer.invoke('music:match', track),
     prefetch: (videoId) => ipcRenderer.send('music:prefetch', videoId),
+    artist: (id) => ipcRenderer.invoke('music:artist', id),
+    findArtist: (name) => ipcRenderer.invoke('music:findArtist', name),
+    follow: (id, follow) => ipcRenderer.invoke('music:follow', id, follow),
+    lyrics: (track) => ipcRenderer.invoke('music:lyrics', track),
+    streamInfo: (videoId) => ipcRenderer.invoke('music:streamInfo', videoId),
+  },
+  prefs: {
+    player: (prefs) => ipcRenderer.send('prefs:player', prefs),
   },
   history: {
     record: (track) => ipcRenderer.send('history:record', track),
     top: (limit) => ipcRenderer.invoke('history:top', limit),
     recent: (limit) => ipcRenderer.invoke('history:recent', limit),
+    clear: () => ipcRenderer.invoke('history:clear'),
   },
   charts: {
     country: (code, force) => ipcRenderer.invoke('charts:country', code, force),

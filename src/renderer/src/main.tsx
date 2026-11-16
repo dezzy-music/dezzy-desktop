@@ -8,7 +8,11 @@ import 'material-symbols/outlined.css'
 import './styles/theme.css'
 import './styles/app.css'
 import './styles/sections.css'
+import './styles/player.css'
 import { App } from './App'
+import { initTheme } from './lib/palette'
+
+initTheme()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
