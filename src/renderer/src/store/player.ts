@@ -119,14 +119,52 @@ export function asRemote(fn: () => void): void {
   }
 }
 
+/** Dezzy Connect: mientras suena en otro dispositivo, las órdenes del usuario van allí. */
+export type RelayOp =
+  | { op: 'toggle' | 'next' | 'prev' }
+  | { op: 'seek'; pos: number }
+  | { op: 'vol'; v: number }
+  | { op: 'playAt'; index: number }
+  | { op: 'load'; tracks: Track[]; index: number; source: string | null }
+  | { op: 'radio'; track: Track }
+  /** La cola cambió aquí (añadir, quitar, mover, aleatorio). */
+  | { op: 'queue' }
+
+let relay: ((op: RelayOp) => boolean) | null = null
+
+/** El que devuelve true se queda la orden y el reproductor local no la ejecuta. */
+export function setRelay(fn: ((op: RelayOp) => boolean) | null): void {
+  relay = fn
+}
+
+function relayed(op: RelayOp): boolean {
+  return !remote && relay !== null && relay(op)
+}
+
 const audio = new Audio()
+
+/** ¿Hay audio cargado? (La cola recuperada al abrir aún no lo tiene.) */
+export function audioLoaded(): boolean {
+  return !!audio.src
+}
 audio.preload = 'auto'
+/** Velocidad base: Dezzy Connect la toca un pelo para seguir a otro dispositivo. */
+let rate = 1
+
+export function setRateNudge(value: number): void {
+  // ±1 % no se oye; más, con corrección de tono, sonaba «acuoso».
+  rate = Math.min(1.01, Math.max(0.99, value))
+  audio.preservesPitch = rate === 1
+  if (Math.abs(audio.playbackRate - rate) > 0.0001 && audio.playbackRate < 2) audio.playbackRate = rate
+}
 // El audio puede pasar por Web Audio (saltar silencio); el esquema de medios responde con CORS.
 audio.crossOrigin = 'anonymous'
 
 /* ── Salida: volumen, normalización, dispositivo y Web Audio ── */
 
 let normGain = 1
+/** Fundido entre canciones: 0–1, multiplica el volumen. */
+let fadeGain = 1
 let graph: { ctx: AudioContext; gain: GainNode; analyser: AnalyserNode } | null = null
 
 function buildGraph(): void {
@@ -148,7 +186,7 @@ function buildGraph(): void {
 
 function applyOutput(): void {
   const { volume, muted } = usePlayer.getState()
-  const level = Math.min(1, volume * normGain)
+  const level = Math.min(1, volume * normGain) * fadeGain
   if (graph) {
     audio.volume = 1
     graph.gain.gain.value = muted ? 0 : level
@@ -156,6 +194,14 @@ function applyOutput(): void {
     audio.volume = level
   }
   audio.muted = muted
+}
+
+/** Analizador del audio para el visualizador; monta Web Audio si aún no estaba. */
+export function getAnalyser(): AnalyserNode | null {
+  buildGraph()
+  if (graph?.ctx.state === 'suspended') void graph.ctx.resume().catch(() => undefined)
+  applyOutput()
+  return graph?.analyser ?? null
 }
 
 function applySink(): void {
@@ -229,12 +275,24 @@ let resumeAt: number | null = saved?.position ?? null
 /** Evita que una resolución lenta pise a una canción elegida después. */
 let loadToken = 0
 
+/** Tiempo escuchado de verdad de la canción actual (para Estadísticas). */
+let listenTrack: Track | null = null
+let listenSecs = 0
+let listenLast = 0
+
+function flushListen(): void {
+  if (listenTrack && listenSecs >= 5) window.dezzy.history.listen(listenTrack, listenSecs)
+  listenSecs = 0
+}
+
 export const usePlayer = create<PlayerStore>((set, get) => {
   async function load(index: number, startAt = 0): Promise<void> {
     const { queue } = get()
     const track = queue[index]
     if (!track) return
     const token = ++loadToken
+    flushListen()
+    listenTrack = null
     resumeAt = null
     set({ index, status: 'loading', error: null, position: startAt, duration: track.duration ?? 0, stream: null })
     updateMediaSession(track)
@@ -259,7 +317,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
       set({ queue: updated })
     }
 
-    audio.playbackRate = 1
+    audio.playbackRate = rate
     audio.src = mediaUrl(videoId)
     if (startAt > 0) audio.currentTime = startAt
     try {
@@ -275,6 +333,9 @@ export const usePlayer = create<PlayerStore>((set, get) => {
       return
     }
     window.dezzy.history.record({ ...track, videoId })
+    listenTrack = { ...track, videoId }
+    listenSecs = 0
+    listenLast = audio.currentTime
     remote = fromRoom
     emit({ type: 'ready', videoId })
     remote = false
@@ -298,8 +359,10 @@ export const usePlayer = create<PlayerStore>((set, get) => {
 
   function prefetchNext(): void {
     const { queue, index } = get()
-    const next = queue[index + 1]
-    if (next?.videoId) window.dezzy.music.prefetch(next.videoId)
+    // Las dos siguientes: si se salta una, la otra ya está lista.
+    for (const next of queue.slice(index + 1, index + 3)) {
+      if (next?.videoId) window.dezzy.music.prefetch(next.videoId)
+    }
   }
 
   async function extendRadio(): Promise<void> {
@@ -327,6 +390,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
     set({ queue: next, original: original ? [...original, item] : null })
     saveQueue(true)
     if (at === index + 1) prefetchNext()
+    if (!remote) relay?.({ op: 'queue' })
   }
 
   audio.addEventListener('playing', () => set({ status: 'playing', error: null }))
@@ -338,6 +402,10 @@ export const usePlayer = create<PlayerStore>((set, get) => {
   })
   audio.addEventListener('waiting', () => set({ status: 'loading' }))
   audio.addEventListener('timeupdate', () => {
+    // Sólo cuenta el avance normal: los saltos con la barra no son tiempo escuchado.
+    const delta = audio.currentTime - listenLast
+    if (listenTrack && !audio.paused && delta > 0 && delta < 2) listenSecs += delta
+    listenLast = audio.currentTime
     set({ position: audio.currentTime })
     saveQueue()
     const { sleep } = get()
@@ -355,6 +423,8 @@ export const usePlayer = create<PlayerStore>((set, get) => {
     skipAfterError(loadToken)
   })
   audio.addEventListener('ended', () => {
+    flushListen()
+    listenLast = 0
     const { repeat, index, queue, sleep } = get()
     if (sleep?.endOfTrack) {
       set({ sleep: null, status: 'paused', position: 0 })
@@ -390,22 +460,26 @@ export const usePlayer = create<PlayerStore>((set, get) => {
 
     playTracks(tracks, start = 0, source = null) {
       if (!tracks.length) return
+      if (relayed({ op: 'load', tracks, index: Math.min(Math.max(start, 0), tracks.length - 1), source })) return
       set({ queue: tracks, original: null, radio: false, source })
       void load(Math.min(Math.max(start, 0), tracks.length - 1))
     },
 
     playRadio(track) {
+      if (relayed({ op: 'radio', track })) return
       set({ queue: [track], original: null, radio: true, source: `Radio de ${track.title}` })
       void load(0).then(() => extendRadio())
     },
 
     playAt(index) {
+      if (relayed({ op: 'playAt', index })) return
       void load(index)
     },
 
     toggle() {
       const { status, index, queue } = get()
       if (index < 0 || !queue.length) return
+      if (relayed({ op: 'toggle' })) return
       // Cola recuperada al abrir: todavía no hay audio cargado.
       if (!audio.src) {
         void load(index, resumeAt ?? 0)
@@ -425,6 +499,11 @@ export const usePlayer = create<PlayerStore>((set, get) => {
     setPlaying(playing) {
       const { index, queue } = get()
       if (index < 0 || !queue.length) return
+      // Cola recuperada al abrir: sin audio, play() no hace nada y se quedaba «cargando».
+      if (playing && !audio.src) {
+        void load(index, resumeAt ?? get().position)
+        return
+      }
       if (playing) void audio.play().catch(() => undefined)
       else {
         audio.pause()
@@ -433,12 +512,14 @@ export const usePlayer = create<PlayerStore>((set, get) => {
     },
 
     next() {
+      if (relayed({ op: 'next' })) return
       const { index, queue, repeat } = get()
       if (index < queue.length - 1) void load(index + 1)
       else if (repeat === 'all' && queue.length) void load(0)
     },
 
     prev() {
+      if (relayed({ op: 'prev' })) return
       const { index } = get()
       // Como en cualquier reproductor: si ya lleva un rato, vuelve al principio.
       if (audio.currentTime > 3 || index <= 0) {
@@ -450,6 +531,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
 
     seek(seconds) {
       if (!Number.isFinite(seconds)) return
+      if (relayed({ op: 'seek', pos: Math.max(0, seconds) })) return
       if (!audio.src) {
         resumeAt = Math.max(0, seconds)
         set({ position: resumeAt })
@@ -462,6 +544,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
 
     setVolume(volume) {
       const v = Math.min(1, Math.max(0, volume))
+      if (relayed({ op: 'vol', v })) return
       saveVolume(v || 0.8)
       set({ volume: v, muted: v === 0 })
       applyOutput()
@@ -483,6 +566,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
         set({ original: queue, queue: [current, ...shuffled(rest)], index: 0 })
       }
       prefetchNext()
+      if (!remote) relay?.({ op: 'queue' })
     },
 
     cycleRepeat() {
@@ -513,6 +597,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
       })
       saveQueue(true)
       if (i === index + 1) prefetchNext()
+      if (!remote) relay?.({ op: 'queue' })
     },
 
     move(from, to) {
@@ -528,6 +613,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
       set({ queue: next, index: newIndex })
       saveQueue(true)
       prefetchNext()
+      if (!remote) relay?.({ op: 'queue' })
     },
 
     clearQueue() {
@@ -539,6 +625,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
         set({ queue: [current], index: 0, original: null, radio: false })
       }
       saveQueue(true)
+      if (!remote) relay?.({ op: 'queue' })
     },
 
     setSleep(minutes) {
@@ -569,8 +656,8 @@ useSettings.subscribe((s, prev) => {
   let silentFor = 0
   setInterval(() => {
     const p = usePlayer.getState()
-    if (!graph || !settings().skipSilence || p.status !== 'playing') {
-      if (audio.playbackRate !== 1) audio.playbackRate = 1
+    if (!graph || !settings().skipSilence || p.status !== 'playing' || audio.paused) {
+      if (audio.playbackRate !== rate) audio.playbackRate = rate
       silentFor = 0
       return
     }
@@ -582,7 +669,7 @@ useSettings.subscribe((s, prev) => {
     const left = (audio.duration || p.duration) - pos
     silentFor = silent ? silentFor + 150 : 0
     if (silent && pos < 30) audio.playbackRate = 8
-    else if (audio.playbackRate !== 1) audio.playbackRate = 1
+    else if (audio.playbackRate !== rate) audio.playbackRate = rate
     if (silentFor >= 1500 && left > 0 && left < 30 && p.repeat !== 'one') {
       silentFor = 0
       p.next()
@@ -590,7 +677,29 @@ useSettings.subscribe((s, prev) => {
   }, 150)
 }
 
-window.addEventListener('beforeunload', () => saveQueue(true))
+/* ── Fundido: baja al final de cada canción y sube al principio de la siguiente ── */
+setInterval(() => {
+  const p = usePlayer.getState()
+  const cf = settings().crossfade
+  let next = 1
+  // Con Dezzy Connect (sonando en dos sitios a la vez) no hay fundido: rompería la sincronía.
+  if (cf > 0 && relay === null && p.status === 'playing' && p.repeat !== 'one') {
+    const duration = audio.duration || p.duration
+    const pos = audio.currentTime
+    const left = duration - pos
+    if (duration > cf * 3 && left < cf) next = Math.max(0, left / cf)
+    else if (pos < cf / 2) next = Math.min(1, pos / (cf / 2))
+  }
+  if (Math.abs(next - fadeGain) > 0.005) {
+    fadeGain = next
+    applyOutput()
+  }
+}, 80)
+
+window.addEventListener('beforeunload', () => {
+  flushListen()
+  saveQueue(true)
+})
 
 /** Teclas multimedia y control desde Windows/macOS. */
 function updateMediaSession(track: Track): void {
@@ -610,6 +719,13 @@ if ('mediaSession' in navigator) {
   navigator.mediaSession.setActionHandler('nexttrack', () => s().next())
   navigator.mediaSession.setActionHandler('previoustrack', () => s().prev())
   navigator.mediaSession.setActionHandler('seekto', (d) => d.seekTime != null && s().seek(d.seekTime))
+}
+
+/** Suelta el audio cargado; al pulsar reproducir se vuelve a cargar desde la posición guardada. */
+export function unloadAudio(): void {
+  audio.pause()
+  audio.removeAttribute('src')
+  audio.load()
 }
 
 /** Tiempo exacto del audio (timeupdate sólo llega unas 4 veces por segundo). */

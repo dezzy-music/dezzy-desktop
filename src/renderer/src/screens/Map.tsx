@@ -1,23 +1,32 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { COUNTRIES, countryName, type GenreShare, type MapListener } from '@shared/sections'
+import type { Track } from '@shared/music'
+import { CHART_GENRES, COUNTRIES, GLOBAL, countryName, type ChartGenre, type GenreShare, type MapListener } from '@shared/sections'
 import { Avatar } from '../components/Brand'
-import { defaultCountry, useChart } from '../components/Charts'
+import { defaultCountry, useTopChart } from '../components/Charts'
 import { Icon } from '../components/Icon'
 import { TopBar } from '../components/Layout'
 import { Flag, StateBox, Thumb, timeAgo } from '../components/Section'
 import { MAP_H, MAP_W, landDots, project } from '../lib/worldLand'
+import { SOCIAL_ENABLED } from '@shared/features'
 import { usePlayer } from '../store/player'
 import { useUi } from '../store/ui'
 
 type Filter = 'all' | 'countries' | 'people' | 'songs'
 type Selection = { kind: 'country'; code: string } | { kind: 'person'; pubkey: string } | null
 
-const FILTERS: { id: Filter; label: string; icon: string }[] = [
+const ALL_FILTERS: { id: Filter; label: string; icon: string }[] = [
   { id: 'all', label: 'Todo', icon: 'layers' },
   { id: 'countries', label: 'Países', icon: 'flag' },
   { id: 'people', label: 'Personas', icon: 'group' },
   { id: 'songs', label: 'Canciones', icon: 'music_note' },
 ]
+/** «Personas» y «Canciones» salen de quién escucha qué en la red social: ocultas con ella. */
+const FILTERS = SOCIAL_ENABLED ? ALL_FILTERS : []
+
+/** Países cuyo #1 del género se ve en el mapa sin tener que tocarlos. */
+const PIN_COUNTRIES = ['US', 'MX', 'BR', 'GB', 'ES', 'DE', 'FR', 'JP', 'KR', 'AR', 'CO', 'IN', 'AU', 'CA']
+/** Con el mapa alejado sólo se etiquetan países lejanos entre sí, para que no se pisen. */
+const SPREAD_COUNTRIES = new Set(['US', 'BR', 'GB', 'JP', 'IN', 'AU'])
 
 interface View {
   scale: number
@@ -28,6 +37,9 @@ interface View {
 export function MapScreen() {
   const mapFocus = useUi((s) => s.mapFocus)
   const [filter, setFilter] = useState<Filter>('all')
+  const [genre, setGenre] = useState<ChartGenre>('all')
+  const [world, setWorld] = useState(false)
+  const [tops, setTops] = useState<Record<string, Track>>({})
   const [query, setQuery] = useState('')
   const [selection, setSelection] = useState<Selection>({ kind: 'country', code: mapFocus ?? defaultCountry() })
   const [listeners, setListeners] = useState<MapListener[]>([])
@@ -48,11 +60,28 @@ export function MapScreen() {
 
   // Quién comparte lo que escucha en la red P2P (zona aproximada).
   useEffect(() => {
+    if (!SOCIAL_ENABLED) return
     const load = () => void window.dezzy.charts.mapListeners().then(setListeners)
     load()
     const timer = setInterval(load, 60_000)
     return () => clearInterval(timer)
   }, [])
+
+  // #1 del género en los países grandes (para las etiquetas del mapa).
+  useEffect(() => {
+    setTops({})
+    if (genre === 'all') return
+    let alive = true
+    for (const code of PIN_COUNTRIES.filter((c) => COUNTRIES.some((x) => x.code === c))) {
+      void window.dezzy.charts.genre(code, genre).then((r) => {
+        const first = r.ok ? r.entries[0]?.track : undefined
+        if (alive && first) setTops((t) => ({ ...t, [code]: first }))
+      })
+    }
+    return () => {
+      alive = false
+    }
+  }, [genre])
 
   useLayoutEffect(() => {
     const el = wrap.current
@@ -201,6 +230,7 @@ export function MapScreen() {
             showCountries &&
             COUNTRIES.map((c) => {
               const sel = selectedCountry?.code === c.code
+              const top = sel || zoomedIn || (size.w >= 820 && SPREAD_COUNTRIES.has(c.code)) ? tops[c.code] : undefined
               return (
                 <button
                   key={c.code}
@@ -211,10 +241,16 @@ export function MapScreen() {
                   title={c.name}
                 >
                   <span className="dot" />
-                  {(sel || zoomedIn) && (
-                    <span className="lbl">
-                      <Flag code={c.code} /> {c.name}
+                  {top ? (
+                    <span className="lbl top">
+                      <Flag code={c.code} /> <b>#1</b> {top.artists.split(/,|&/)[0]} · {top.title}
                     </span>
+                  ) : (
+                    (sel || (zoomedIn && genre === 'all')) && (
+                      <span className="lbl">
+                        <Flag code={c.code} /> {c.name}
+                      </span>
+                    )
                   )}
                 </button>
               )
@@ -247,7 +283,7 @@ export function MapScreen() {
           <div className="mapbar">
             <label className="field">
               <Icon name="search" size={20} />
-              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Artista, canción o país" aria-label="Buscar en el mapa" />
+              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={SOCIAL_ENABLED ? 'Artista, canción o país' : 'Buscar un país'} aria-label="Buscar en el mapa" />
               {query && (
                 <button className="iconbtn" style={{ width: 32, height: 32 }} onClick={() => setQuery('')} aria-label="Borrar búsqueda">
                   <Icon name="close" size={18} />
@@ -259,6 +295,13 @@ export function MapScreen() {
                 <Icon name={f.icon} size={18} /> {f.label}
               </button>
             ))}
+            <div className="map-genres" role="radiogroup" aria-label="Género">
+              {CHART_GENRES.map(([g, label]) => (
+                <button key={g} role="radio" aria-checked={genre === g} className={`chip${genre === g ? ' on' : ''}`} onClick={() => setGenre(g)}>
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
 
           {q && (
@@ -296,9 +339,11 @@ export function MapScreen() {
             </div>
           )}
 
-          <div className="privacy">
-            <Icon name="lock" size={16} /> Quien comparte lo que escucha aparece en su zona aproximada, nunca en su punto exacto
-          </div>
+          {SOCIAL_ENABLED && (
+            <div className="privacy">
+              <Icon name="lock" size={16} /> Quien comparte lo que escucha aparece en su zona aproximada, nunca en su punto exacto
+            </div>
+          )}
           <div className="mapfab">
             <button onClick={() => zoomAt(1.4)} aria-label="Acercar">
               <Icon name="add" />
@@ -313,7 +358,8 @@ export function MapScreen() {
         </div>
 
         <aside className="sheet" aria-label="Detalle">
-          {selectedCountry && <CountrySheet code={selectedCountry.code} onPick={(code) => {
+          {selectedCountry && <CountrySheet code={selectedCountry.code} genre={genre} world={world} onWorld={setWorld} onPick={(code) => {
+            setWorld(false)
             const c = COUNTRIES.find((x) => x.code === code)
             setSelection({ kind: 'country', code })
             if (c) centerOn(c.lat, c.lng)
@@ -327,8 +373,10 @@ export function MapScreen() {
 }
 
 /** Hoja lateral de un país: géneros y top, como la del Mapa musical del móvil. */
-function CountrySheet({ code, onPick }: { code: string; onPick(code: string): void }) {
-  const { chart, reload } = useChart(code)
+function CountrySheet({ code, genre, world, onWorld, onPick }: { code: string; genre: ChartGenre; world: boolean; onWorld(w: boolean): void; onPick(code: string): void }) {
+  const shown = world ? GLOBAL : code
+  const { chart, reload } = useTopChart(shown, genre)
+  const genreLabel = CHART_GENRES.find(([g]) => g === genre)?.[1] ?? ''
   const playTracks = usePlayer((s) => s.playTracks)
   const [genres, setGenres] = useState<GenreShare[] | null>(null)
   const [all, setAll] = useState(false)
@@ -373,13 +421,18 @@ function CountrySheet({ code, onPick }: { code: string; onPick(code: string): vo
 
   return (
     <>
-      <span className="badge new" style={{ alignSelf: 'flex-start' }}>
-        <Icon name="leaderboard" /> Top por país
-      </span>
+      <div className="segmented sheet-scope" role="radiogroup" aria-label="Qué top ver">
+        <button role="radio" aria-checked={!world} className={!world ? 'on' : undefined} onClick={() => onWorld(false)}>
+          <Flag code={code} /> {countryName(code)}
+        </button>
+        <button role="radio" aria-checked={world} className={world ? 'on' : undefined} onClick={() => onWorld(true)}>
+          <Icon name="public" size={18} /> Top mundial
+        </button>
+      </div>
       <h5>
-        <Flag code={code} /> {countryName(code)}
+        {world ? <Icon name="public" /> : <Flag code={code} />} {genre === 'all' ? `Top · ${countryName(shown)}` : `Top ${genreLabel} · ${countryName(shown)}`}
       </h5>
-      {genres && genres.length > 0 && (
+      {genre === 'all' && genres && genres.length > 0 && (
         <div className="genres">
           {genres.slice(0, 6).map((g) => (
             <span key={g.genre}>
@@ -400,7 +453,7 @@ function CountrySheet({ code, onPick }: { code: string; onPick(code: string): vo
       {chart?.ok && (
         <div className="toplist">
           {chart.entries.slice(0, 10).map((e, i) => (
-            <button key={`${e.rank}-${e.track.videoId}`} className="t" onClick={() => playTracks(tracks, i)} aria-label={`Reproducir ${e.track.title}`}>
+            <button key={`${e.rank}-${e.track.videoId ?? e.track.title}`} className="t" onClick={() => playTracks(tracks, i)} aria-label={`Reproducir ${e.track.title}`}>
               <span className="pos">{e.rank}</span>
               <Thumb src={e.track.thumbnail} />
               <span className="grow">

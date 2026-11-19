@@ -1,4 +1,5 @@
-import { Innertube, Log, YTNodes } from 'youtubei.js'
+import { app } from 'electron'
+import { Innertube, Log, Parser, YTNodes } from 'youtubei.js'
 import type {
   ArtistResult,
   CollectionResult,
@@ -10,10 +11,16 @@ import type {
   SearchResult,
   Track,
 } from '@shared/music'
+import type { MyPlaylist, PlaylistPrivacy, PlaylistResult, TimeTrip } from '@shared/sections'
 import { getAccount } from './accountStore'
+import { topOfYear } from './history'
 
 // youtubei.js avisa de cada clase nueva de la interfaz de YouTube; sólo interesan los errores.
 Log.setLevel(Log.Level.ERROR)
+// Un elemento nuevo que la librería no sabe leer se descarta y el resto de la página sigue.
+// Su aviso por defecto lee `package.json` › bugs.url, que no existe en la app empaquetada:
+// el aviso fallaba y tumbaba el inicio y la biblioteca con sesión iniciada.
+Parser.setParserErrorHandler(() => undefined)
 
 interface Thumb {
   url: string
@@ -26,7 +33,7 @@ let client: { cookie: string | null; yt: Promise<Innertube> } | null = null
 export function youtubeClient(): Promise<Innertube> {
   const cookie = getAccount('youtube')?.secret ?? null
   if (!client || client.cookie !== cookie) {
-    const yt = Innertube.create({ retrieve_player: false, ...(cookie ? { cookie } : {}) })
+    const yt = Innertube.create({ retrieve_player: false, ...locale(), ...(cookie ? { cookie } : {}) })
     yt.catch(() => {
       if (client?.yt === yt) client = null
     })
@@ -82,12 +89,50 @@ export function toItem(node: unknown): MusicItem | null {
   return null
 }
 
-export async function getHome(): Promise<HomeResult> {
-  try {
-    const yt = await youtubeClient()
-    const feed = await yt.music.getHomeFeed()
-    const sections: MusicSection[] = []
-    for (const shelf of feed.sections ?? []) {
+let anonymous: Promise<Innertube> | null = null
+
+/** Cliente sin cuenta: respaldo cuando la respuesta con sesión no se puede leer. */
+function anonymousClient(): Promise<Innertube> {
+  if (!anonymous) {
+    anonymous = Innertube.create({ retrieve_player: false, ...locale() })
+    anonymous.catch(() => {
+      anonymous = null
+    })
+  }
+  return anonymous
+}
+
+/** Idioma y país del sistema, para que los títulos de YouTube Music salgan como en el móvil. */
+function locale(): { lang: string; location: string } {
+  const lang = app.getLocale().split('-')[0] || 'es'
+  const location = app.getLocaleCountryCode() || 'US'
+  return { lang, location }
+}
+
+export async function getHome(filter: string | null = null): Promise<HomeResult> {
+  const attempts: (() => Promise<Innertube>)[] = [youtubeClient, youtubeClient, anonymousClient]
+  let last: unknown = null
+  for (const clientOf of attempts) {
+    try {
+      return await homeFrom(await clientOf(), filter)
+    } catch (error) {
+      last = error
+      console.error('[home]', error)
+    }
+  }
+  return { ok: false, message: message(last) }
+}
+
+/** Secciones originales del inicio de YouTube Music (con la cuenta o, sin ella, las generales). */
+async function homeFrom(yt: Innertube, filter: string | null): Promise<HomeResult> {
+  const base = await yt.music.getHomeFeed()
+  const filters = base.filters
+  let feed = base
+  // Un filtro que YouTube ya no ofrece se ignora y queda «Todo».
+  if (filter && filters.includes(filter)) feed = await base.applyFilter(filter)
+  const sections: MusicSection[] = []
+  const add = (page: typeof feed) => {
+    for (const shelf of page.sections ?? []) {
       if (!(shelf instanceof YTNodes.MusicCarouselShelf)) continue
       const items = shelf.contents.map(toItem).filter((i): i is MusicItem => i !== null)
       if (!items.length) continue
@@ -97,9 +142,25 @@ export async function getHome(): Promise<HomeResult> {
         items,
       })
     }
-    return { ok: true, signedIn: yt.session.logged_in, sections }
-  } catch (error) {
-    return { ok: false, message: error instanceof Error ? error.message : String(error) }
+  }
+  add(feed)
+  // El inicio llega por partes: se piden unas cuantas más para no quedarse en tres filas.
+  for (let i = 0; i < 4 && feed.has_continuation; i++) {
+    try {
+      feed = await feed.getContinuation()
+      add(feed)
+    } catch (error) {
+      console.error('[home:more]', error)
+      break
+    }
+  }
+  if (!sections.length) throw new Error('El inicio llegó vacío')
+  return {
+    ok: true,
+    signedIn: yt.session.logged_in,
+    sections,
+    filters,
+    filter: filter && filters.includes(filter) ? filter : null,
   }
 }
 
@@ -142,22 +203,32 @@ function nonNull<T>(list: (T | null)[]): T[] {
   return list.filter((x): x is T => x !== null)
 }
 
+/**
+ * Filas de una búsqueda con filtro de tipo. youtubei localiza las secciones por su título
+ * en inglés («Songs», «Artists»…), que con el idioma del sistema llega traducido; con un
+ * filtro sólo hay una sección, así que se leen todas sin mirar el título.
+ */
+function shelfItems(result: { contents?: unknown } | null | undefined): unknown[] {
+  const contents = (result?.contents ?? []) as unknown[]
+  return contents.flatMap((shelf) => (shelf instanceof YTNodes.MusicShelf ? [...shelf.contents] : []))
+}
+
 export async function search(query: string): Promise<SearchResult> {
   try {
     const yt = await youtubeClient()
     const q = query.trim().slice(0, 200)
-    const [songs, albums, artists, playlists] = await Promise.all([
-      yt.music.search(q, { type: 'song' }),
-      yt.music.search(q, { type: 'album' }),
-      yt.music.search(q, { type: 'artist' }),
-      yt.music.search(q, { type: 'playlist' }),
-    ])
+    // Cada tipo va por separado: si uno falla, los demás siguen saliendo.
+    const kinds = ['song', 'album', 'artist', 'playlist'] as const
+    const settled = await Promise.allSettled(kinds.map((type) => yt.music.search(q, { type })))
+    const [songs, albums, artists, playlists] = settled.map((r) => (r.status === 'fulfilled' ? r.value : null))
+    if (settled.every((r) => r.status === 'rejected')) throw (settled[0] as PromiseRejectedResult).reason
+    for (const r of settled) if (r.status === 'rejected') console.error('[search]', r.reason)
     return {
       ok: true,
-      songs: nonNull((songs.songs?.contents ?? []).map((n) => toTrack(n))).slice(0, 20),
-      albums: nonNull((albums.albums?.contents ?? []).map(toItem)).slice(0, 12),
-      artists: nonNull((artists.artists?.contents ?? []).map(toItem)).slice(0, 12),
-      playlists: nonNull((playlists.playlists?.contents ?? []).map(toItem)).slice(0, 12),
+      songs: nonNull(shelfItems(songs).map((n) => toTrack(n))).slice(0, 20),
+      albums: nonNull(shelfItems(albums).map(toItem)).slice(0, 12),
+      artists: nonNull(shelfItems(artists).map(toItem)).slice(0, 12),
+      playlists: nonNull(shelfItems(playlists).map(toItem)).slice(0, 12),
     }
   } catch (error) {
     return { ok: false, message: message(error) }
@@ -168,7 +239,7 @@ export async function search(query: string): Promise<SearchResult> {
 export async function matchTrack(title: string, artists: string, duration: number | null): Promise<string | null> {
   const yt = await youtubeClient()
   const result = await yt.music.search(`${title} ${artists}`.slice(0, 200), { type: 'song' })
-  const candidates = nonNull((result.songs?.contents ?? []).map((n) => toTrack(n))).slice(0, 5)
+  const candidates = nonNull(shelfItems(result).map((n) => toTrack(n))).slice(0, 5)
   if (!candidates.length) return null
   const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]/g, ' ')
   const firstArtist = norm(artists.split(',')[0] ?? '').trim()
@@ -228,6 +299,18 @@ export async function getUpNext(videoId: string): Promise<Track[]> {
   return nonNull(panel.contents.map((n) => toTrack(n))).filter((t) => t.videoId !== videoId)
 }
 
+/** Saca los elementos de las rejillas y estanterías de la biblioteca. */
+function unwrapLibrary(contents: unknown[] | null | undefined): unknown[] {
+  const out: unknown[] = []
+  for (const node of contents ?? []) {
+    const inner = (node as { items?: unknown[]; contents?: unknown[] } | null)
+    if (Array.isArray(inner?.items)) out.push(...inner.items)
+    else if (Array.isArray(inner?.contents)) out.push(...inner.contents)
+    else out.push(node)
+  }
+  return out
+}
+
 export async function youtubeLibrary(): Promise<LibraryShelf> {
   try {
     const yt = await youtubeClient()
@@ -236,9 +319,24 @@ export async function youtubeLibrary(): Promise<LibraryShelf> {
       { id: 'LM', type: 'playlist', title: 'Me gusta', subtitle: 'Tus canciones favoritas', thumbnail: null },
     ]
     const library = await yt.music.getLibrary()
-    for (const node of library.contents ?? []) {
-      const item = toItem(node)
-      if (item && (item.type === 'playlist' || item.type === 'album') && item.id !== 'VLLM') items.push(item)
+    const seen = new Set<string>(['VLLM', 'LM'])
+    const add = (nodes: unknown[] | undefined) => {
+      for (const node of nodes ?? []) {
+        const item = toItem(node)
+        if (item && (item.type === 'playlist' || item.type === 'album') && !seen.has(item.id)) {
+          seen.add(item.id)
+          items.push(item)
+        }
+      }
+    }
+    add(unwrapLibrary(library.contents))
+    try {
+      // Los álbumes guardados están en otra pestaña de la biblioteca.
+      // El nombre de la pestaña llega en el idioma del sistema («Álbumes»).
+      const albums = library.filters.find((f) => /^(albums|álbumes|álbuns|alben)$/i.test(f.trim())) ?? 'Albums'
+      add(unwrapLibrary((await library.applyFilter(albums)).contents))
+    } catch {
+      // Sin álbumes guardados.
     }
     return { provider: 'youtube', items, error: null }
   } catch (error) {
@@ -252,9 +350,27 @@ export async function findArtistId(name: string): Promise<string | null> {
   const first = name.split(/,| & | feat\. /i)[0]?.trim()
   if (!first) return null
   const result = await yt.music.search(first.slice(0, 120), { type: 'artist' })
-  const items = nonNull((result.artists?.contents ?? []).map(toItem))
+  const items = nonNull(shelfItems(result).map(toItem))
   const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
   return (items.find((i) => norm(i.title) === norm(first)) ?? items[0])?.id ?? null
+}
+
+/** Foto y ficha de cada artista por su nombre (la bienvenida, cuando el inicio sólo trae canciones). */
+export async function artistsByName(names: string[]): Promise<MusicItem[]> {
+  const yt = await youtubeClient().catch(() => anonymousClient())
+  const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+  const found = await Promise.all(
+    names.map(async (name) => {
+      try {
+        const result = await yt.music.search(name.slice(0, 120), { type: 'artist' })
+        const items = nonNull(shelfItems(result).map(toItem)).filter((i) => i.thumbnail)
+        return items.find((i) => norm(i.title) === norm(name)) ?? null
+      } catch {
+        return null
+      }
+    }),
+  )
+  return nonNull(found).map((i) => ({ ...i, type: 'artist' as const }))
 }
 
 /** El catálogo devuelve «N/A» o vacío cuando no hay biografía. */
@@ -320,4 +436,114 @@ export async function catalogLyrics(videoId: string): Promise<string | null> {
   const yt = await youtubeClient()
   const shelf = await yt.music.getLyrics(videoId)
   return shelf?.description?.toString() || null
+}
+
+/** Me gusta / quitar me gusta con la cuenta vinculada; false si no hay sesión. */
+export async function setLiked(videoId: string, liked: boolean): Promise<boolean> {
+  const yt = await youtubeClient()
+  if (!yt.session.logged_in) return false
+  if (liked) await yt.interact.like(videoId)
+  else await yt.interact.removeRating(videoId)
+  return true
+}
+
+/**
+ * Ids de «Me gusta» de la cuenta vinculada (la lista LM, la misma que sincroniza el móvil);
+ * null si no hay sesión o no se pudo leer.
+ */
+export async function likedIds(): Promise<string[] | null> {
+  const yt = await youtubeClient()
+  if (!yt.session.logged_in) return null
+  let playlist = await yt.music.getPlaylist('LM')
+  const ids: string[] = []
+  const take = (nodes: unknown[] | null | undefined) => {
+    for (const n of nodes ?? []) {
+      const t = toTrack(n)
+      if (t?.videoId) ids.push(t.videoId)
+    }
+  }
+  take(playlist.items)
+  for (let i = 0; i < 60 && playlist.has_continuation; i++) {
+    playlist = await playlist.getContinuation()
+    take(playlist.items)
+  }
+  return ids
+}
+
+/** Videoclip de la canción: el mejor resultado de vídeos que encaje con título, artista y duración. */
+export async function findMusicVideo(title: string, artists: string, duration: number | null): Promise<string | null> {
+  const yt = await youtubeClient()
+  const result = await yt.music.search(`${title} ${artists}`.slice(0, 200), { type: 'video' })
+  const candidates = nonNull(shelfItems(result).map((n) => toTrack(n))).slice(0, 6)
+  const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]/g, ' ').trim()
+  const firstArtist = norm(artists.split(',')[0] ?? '')
+  const base = norm(title.split(' (')[0])
+  let best: { id: string; score: number } | null = null
+  for (const t of candidates) {
+    if (!t.videoId) continue
+    let s = 0
+    if (firstArtist && norm(`${t.artists} ${t.title}`).includes(firstArtist)) s += 2
+    if (base && norm(t.title).includes(base)) s += 3
+    if (duration && t.duration) s += Math.abs(t.duration - duration) <= 15 ? 2 : Math.abs(t.duration - duration) > 60 ? -3 : 0
+    if (/lyric|letra|audio|cover|live|en vivo/i.test(t.title) && !/lyric|letra|live|en vivo/i.test(title)) s -= 2
+    if (!best || s > best.score) best = { id: t.videoId, score: s }
+  }
+  return best && best.score >= 4 ? best.id : null
+}
+
+// ── Playlists propias y Máquina del tiempo ─────────────────────────────────────
+
+const plainId = (id: string): string => (id.startsWith('VL') ? id.slice(2) : id)
+
+/** Crea una playlist en la cuenta vinculada con estas canciones. */
+export async function createPlaylist(
+  title: string,
+  videoIds: string[],
+  privacy: PlaylistPrivacy,
+  description: string,
+): Promise<PlaylistResult> {
+  try {
+    const yt = await youtubeClient()
+    if (!yt.session.logged_in) return { ok: false, reason: 'no-session', message: 'Vincula tu móvil para crear playlists' }
+    const res = await yt.playlist.create(title, videoIds, privacy, description || undefined)
+    if (!res.success || !res.playlist_id) return { ok: false, reason: 'error', message: 'No se pudo crear la playlist' }
+    return { ok: true, id: res.playlist_id }
+  } catch (error) {
+    return { ok: false, reason: 'error', message: message(error) }
+  }
+}
+
+export async function addToPlaylist(id: string, videoIds: string[]): Promise<PlaylistResult> {
+  try {
+    const yt = await youtubeClient()
+    if (!yt.session.logged_in) return { ok: false, reason: 'no-session', message: 'Vincula tu móvil para editar playlists' }
+    await yt.playlist.addVideos(plainId(id), videoIds)
+    return { ok: true, id: plainId(id) }
+  } catch (error) {
+    return { ok: false, reason: 'error', message: message(error) }
+  }
+}
+
+/** Playlists de la cuenta a las que se puede añadir (sin «Me gusta» ni álbumes). */
+export async function myPlaylists(): Promise<MyPlaylist[]> {
+  const shelf = await youtubeLibrary()
+  return shelf.items
+    .filter((i) => i.type === 'playlist' && i.id !== 'LM')
+    .map((i) => ({ id: plainId(i.id), title: i.title, thumbnail: i.thumbnail }))
+}
+
+/** «Viajar a {año}»: lo tuyo de ese año primero y luego los éxitos del año. */
+export async function timeMachine(year: number): Promise<TimeTrip> {
+  const mine = topOfYear(year)
+  let hits: Track[] = []
+  try {
+    const yt = await youtubeClient()
+    const res = await yt.music.search(`hits ${year}`, { type: 'song' })
+    hits = nonNull(shelfItems(res).map((n) => toTrack(n)))
+  } catch {
+    // Sin red sólo queda lo tuyo.
+  }
+  const seen = new Set(mine.map((t) => t.videoId))
+  const tracks = [...mine, ...hits.filter((t) => t.videoId && !seen.has(t.videoId))].slice(0, 40)
+  return { year, tracks, mine: mine.length }
 }

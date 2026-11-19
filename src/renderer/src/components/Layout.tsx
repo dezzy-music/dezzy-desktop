@@ -1,10 +1,13 @@
+import { SOCIAL_ENABLED } from '@shared/features'
 import type { CSSProperties, ReactNode } from 'react'
+import { hiRes } from '../lib/art'
 import { useAccounts } from '../store/accounts'
 import { currentTrack, formatTime, usePlayer } from '../store/player'
 import { useUi, type Route } from '../store/ui'
 import { useTogether } from '../store/together'
 import { Avatar } from './Brand'
 import { Icon } from './Icon'
+import { DevicesButton } from './DevicesPanel'
 import { openArtistByName } from '../lib/open'
 
 /** Franja superior arrastrable; los botones de ventana los pinta el sistema encima. */
@@ -24,10 +27,13 @@ const NAV: { route: Route; label: string; icon: string }[] = [
   { route: 'library', label: 'Biblioteca', icon: 'library_music' },
   { route: 'map', label: 'Mapa musical', icon: 'public' },
   { route: 'rankings', label: 'Rankings', icon: 'leaderboard' },
-  { route: 'social', label: 'Social', icon: 'group' },
+  ...(SOCIAL_ENABLED ? [{ route: 'social' as Route, label: 'Social', icon: 'group' }] : []),
   { route: 'together', label: 'Escuchar juntos', icon: 'groups' },
   { route: 'downloads', label: 'Descargas', icon: 'download' },
 ]
+
+/** Pantallas que cuelgan de otra entrada de la barra (se marca la de arriba). */
+const PARENT: Partial<Record<Route, Route>> = { stats: 'library', timemachine: 'home' }
 
 export function Sidebar() {
   const route = useUi((s) => s.route)
@@ -36,7 +42,7 @@ export function Sidebar() {
     <aside className="panel sidebar">
       <nav className="nav" aria-label="Secciones">
         {NAV.map((item) => {
-          const active = item.route === route
+          const active = item.route === (PARENT[route] ?? route)
           return (
             <button
               key={item.route}
@@ -127,6 +133,8 @@ export function PlayerBar() {
   const ui = useUi()
   const track = currentTrack(p)
   const has = track !== null
+  const prevArt = has ? p.queue[p.index - 1]?.thumbnail : undefined
+  const nextArt = has ? p.queue[p.index + 1]?.thumbnail : undefined
   const playing = p.status === 'playing'
   const loading = p.status === 'loading'
   const duration = p.duration || track?.duration || 0
@@ -136,8 +144,18 @@ export function PlayerBar() {
     <footer className="player" aria-label="Reproductor">
       <div className="now-playing">
         <button className="cover-btn" disabled={!has} aria-label="Abrir Reproduciendo" title="Abrir Reproduciendo" onClick={() => ui.setNowPlaying(true)}>
+          {has && (
+            <span className={`cover-peek prev${prevArt ? '' : ' empty'}`} aria-hidden="true">
+              {prevArt && <img src={hiRes(prevArt, 226)} alt="" referrerPolicy="no-referrer" />}
+            </span>
+          )}
+          {has && (
+            <span className={`cover-peek next${nextArt ? '' : ' empty'}`} aria-hidden="true">
+              {nextArt && <img src={hiRes(nextArt, 226)} alt="" referrerPolicy="no-referrer" />}
+            </span>
+          )}
           {track?.thumbnail ? (
-            <img className="cover" src={track.thumbnail} alt="" referrerPolicy="no-referrer" />
+            <img className="cover" src={hiRes(track.thumbnail, 226)} alt="" referrerPolicy="no-referrer" />
           ) : (
             <span className="cover cover-empty">
               <Icon name="music_note" />
@@ -218,6 +236,15 @@ export function PlayerBar() {
         </div>
       </div>
       <div className="player-extra">
+        <button
+          className={ui.nowPanelOpen && !ui.queueOpen ? 'on' : undefined}
+          aria-label="Panel Reproduciendo"
+          aria-pressed={ui.nowPanelOpen && !ui.queueOpen}
+          title="Reproduciendo"
+          onClick={() => ui.toggleNowPanel()}
+        >
+          <Icon name="view_sidebar" size={20} />
+        </button>
         <button disabled={!has} aria-label="Letras" title="Letras" onClick={() => ui.setNowPlaying(true)}>
           <Icon name="lyrics" size={20} />
         </button>
@@ -230,7 +257,7 @@ export function PlayerBar() {
         >
           <Icon name="queue_music" size={20} />
         </button>
-        <button disabled aria-label="Dispositivos (próximamente)"><Icon name="devices" size={20} /></button>
+        <DevicesButton />
         <TogetherButton />
         <button aria-label={p.muted ? 'Activar sonido' : 'Silenciar'} title="Volumen" onClick={p.toggleMute}>
           <Icon name={volumeIcon} size={20} />

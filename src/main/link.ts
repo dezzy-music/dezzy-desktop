@@ -16,7 +16,8 @@
  *    - oferta (escritorio → móvil): ["p", pkMóvil] y NIP-44 de
  *      {v:1, type:"offer", mac: HMAC-SHA256(auth, "offer|" + pkEscritorio + "|" + pkMóvil)}.
  *    - sesiones (móvil → escritorio): ["p", pkEscritorio] y NIP-44 de {v:1, type:"sessions",
- *      mac: HMAC-SHA256(auth, "sessions|" + pkMóvil + "|" + pkEscritorio), device, youtube?, spotify?, social?}.
+ *      mac: HMAC-SHA256(auth, "sessions|" + pkMóvil + "|" + pkEscritorio), device, youtube?, spotify?, social?,
+ *      connect?: {key}} (clave de grupo de Dezzy Connect, 32 bytes en hex; ver connect.ts).
  *    - acuse (escritorio → móvil): ["p", pkMóvil] y NIP-44 de {v:1, type:"ack", ok, message?}.
  *    Las mac (en hex) prueban que el otro lado conoce el código; sin él nadie puede colarse.
  * 4. El código caduca a los 10 minutos (se genera otro solo) o al primer envío correcto.
@@ -56,6 +57,8 @@ export interface LinkedSessions {
   spotify: { spDc: string } | null
   /** Clave privada (hex) de la identidad social P2P del móvil. */
   social: { sk: string } | null
+  /** Clave de grupo de Dezzy Connect (hex). */
+  connect: { key: string } | null
 }
 
 interface Active {
@@ -174,11 +177,14 @@ function parseSessions(data: Record<string, unknown>): LinkedSessions {
   const spotifyOk = /^[A-Za-z0-9_\-.%]{20,2048}$/.test(spDc)
   const so = data['social'] as Record<string, unknown> | null | undefined
   const sk = typeof so?.['sk'] === 'string' ? so['sk'].toLowerCase() : ''
+  const co = data['connect'] as Record<string, unknown> | null | undefined
+  const connectKey = typeof co?.['key'] === 'string' ? co['key'].toLowerCase() : ''
   return {
     device: text(data['device'], 80),
     youtube: youtubeOk ? { cookie, name: text(yt?.['name'], 120), handle: text(yt?.['handle'], 120) } : null,
     spotify: spotifyOk ? { spDc } : null,
     social: /^[0-9a-f]{64}$/.test(sk) ? { sk } : null,
+    connect: /^[0-9a-f]{64}$/.test(connectKey) ? { key: connectKey } : null,
   }
 }
 

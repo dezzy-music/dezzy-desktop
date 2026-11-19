@@ -1,0 +1,416 @@
+/* Dezzy Connect: panel de dispositivos y franja sobre el reproductor. */
+
+.devices-wrap {
+  position: relative;
+  display: inline-grid;
+}
+
+.devices-panel {
+  position: absolute;
+  right: -8px;
+  bottom: calc(100% + 14px);
+  z-index: 40;
+  width: 360px;
+  max-height: min(560px, calc(100vh - 140px));
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px 12px 12px;
+  border-radius: var(--radius-xl);
+  background: var(--surface-high);
+  color: var(--on-surface);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.45);
+  text-align: left;
+}
+
+.devices-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px 8px;
+}
+
+.devices-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.devices-head small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--on-surface-variant);
+}
+
+.devices-head small.error {
+  color: var(--error);
+}
+
+.devices-panel .spin {
+  animation: spin 0.9s linear infinite;
+}
+
+.devices-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 4px 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-m);
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+  font-size: 13px;
+}
+
+.devices-notice span {
+  flex: 1;
+}
+
+.devices-section {
+  margin: 10px 8px 2px;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--on-surface-variant);
+}
+
+.devices-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.device-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: var(--radius-m);
+}
+
+.device-row.current {
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+}
+
+.device-row.away {
+  opacity: 0.6;
+}
+
+.device-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px;
+  border-radius: var(--radius-m);
+  text-align: left;
+  color: inherit;
+}
+
+button.device-main:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.05);
+}
+
+button.device-main:disabled {
+  cursor: default;
+}
+
+.device-icon {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--surface-highest);
+  color: var(--on-surface-variant);
+}
+
+.device-row.current .device-icon {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.device-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.device-text b,
+.device-text small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.device-text b {
+  font-weight: 500;
+  font-size: 14px;
+}
+
+.device-row.current .device-text b {
+  color: var(--primary);
+}
+
+.device-text small {
+  font-size: 12px;
+  color: var(--on-surface-variant);
+}
+
+.device-live {
+  color: var(--primary);
+}
+
+.device-sub {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 16px 8px 60px;
+  color: var(--on-surface-variant);
+}
+
+.device-sub .range {
+  flex: 1;
+}
+
+.device-modes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 4px 8px 56px;
+}
+
+.device-modes .mode {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-m);
+  border: 1px solid var(--outline-variant);
+  text-align: left;
+  color: var(--on-surface);
+}
+
+.device-modes .mode:hover {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 8%, transparent);
+}
+
+.device-modes .mode b,
+.device-modes .mode small {
+  display: block;
+}
+
+.device-modes .mode b {
+  font-weight: 500;
+  font-size: 14px;
+}
+
+.device-modes .mode small {
+  font-size: 12px;
+  color: var(--on-surface-variant);
+}
+
+.device-modes .remember {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 0;
+  font-size: 13px;
+  color: var(--on-surface-variant);
+  cursor: pointer;
+}
+
+.device-modes .remember input {
+  accent-color: var(--primary);
+}
+
+.device-menu {
+  position: relative;
+}
+
+.device-menu-pop {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 2px);
+  z-index: 2;
+  min-width: 220px;
+  padding: 4px;
+  border-radius: var(--radius-m);
+  background: var(--surface-highest);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+}
+
+.device-menu-pop button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-s);
+  font-size: 13px;
+  color: var(--on-surface);
+  text-align: left;
+}
+
+.device-menu-pop button:hover {
+  background: rgb(255 255 255 / 0.06);
+}
+
+.devices-sync {
+  margin: 4px 4px 6px;
+  padding: 12px;
+  border-radius: var(--radius-m);
+  background: var(--surface-container);
+}
+
+.sync-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.sync-pill {
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, var(--success) 18%, transparent);
+  color: var(--success);
+}
+
+.sync-pill.warn {
+  background: color-mix(in srgb, var(--tertiary) 20%, transparent);
+  color: var(--tertiary);
+}
+
+.sync-adjust {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--on-surface-variant);
+}
+
+.sync-adjust small {
+  min-width: 54px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.sync-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--on-surface-variant);
+}
+
+.devices-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 16px 12px 8px;
+  text-align: center;
+  color: var(--on-surface-variant);
+}
+
+.devices-empty b {
+  color: var(--on-surface);
+  font-weight: 500;
+}
+
+.devices-empty p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.devices-tips {
+  margin: 4px 0 0;
+  padding: 0 0 0 18px;
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.devices-empty-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.devices-foot {
+  display: flex;
+  justify-content: center;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--outline-variant);
+}
+
+.devices-foot .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Franja sobre el reproductor. */
+.connect-strip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  margin: 0 8px;
+  padding: 4px 8px 4px 14px;
+  border-radius: var(--radius-m) var(--radius-m) 0 0;
+  font-size: 13px;
+  font-weight: 500;
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.connect-strip.ctrl {
+  background: var(--tertiary);
+  color: #3f2d0f;
+}
+
+.connect-strip.both {
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+
+.connect-strip.notice {
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+
+.connect-strip span {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.connect-strip button {
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: inherit;
+}
+
+.connect-strip button:hover {
+  background: rgb(0 0 0 / 0.12);
+}

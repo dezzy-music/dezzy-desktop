@@ -99,7 +99,8 @@ export function schemeFrom(seed: string, dark: boolean, pureBlack: boolean): Rec
 
 const systemDark = window.matchMedia('(prefers-color-scheme: dark)')
 
-export function isDark(s: Pick<Settings, 'theme'>): boolean {
+export function isDark(s: Pick<Settings, 'theme' | 'dzGlass'>): boolean {
+  if (s.theme === 'dezzy') return s.dzGlass === 'dark'
   return s.theme === 'dark' || (s.theme === 'system' && systemDark.matches)
 }
 
@@ -162,7 +163,12 @@ function apply(): void {
   const dark = isDark(s)
   const seed = (s.dynamicColor && dynamicSeed) || paletteSeed(s.palette)
   const root = document.documentElement
-  const key = `${seed}|${dark}|${s.pureBlack}`
+  const dezzy = s.theme === 'dezzy'
+  const pureBlack = s.pureBlack && !dezzy
+  const key = `${seed}|${dark}|${pureBlack}`
+  root.dataset.dezzy = String(dezzy)
+  root.style.setProperty('--dz-blur', `${Math.max(0, Math.min(60, s.dzBlur))}px`)
+  root.style.setProperty('--dz-op', String(Math.max(5, Math.min(90, s.dzOpacity)) / 100))
   root.dataset.theme = dark ? 'dark' : 'light'
   root.dataset.slider = s.slider
   root.dataset.noblur = String(s.disableBlur)
@@ -171,8 +177,8 @@ function apply(): void {
   applied = key
   root.classList.add('theme-anim')
   // El tema por defecto en oscuro es el de theme.css, ajustado a mano.
-  const vars = seed === PALETTES[0][1] && dark && !s.pureBlack ? {} : schemeFrom(seed, dark, s.pureBlack)
-  for (const name of [...root.style].filter((p) => p.startsWith('--'))) root.style.removeProperty(name)
+  const vars = seed === PALETTES[0][1] && dark && !pureBlack ? {} : schemeFrom(seed, dark, pureBlack)
+  for (const name of [...root.style].filter((p) => p.startsWith('--') && !p.startsWith('--dz-'))) root.style.removeProperty(name)
   for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v)
   window.setTimeout(() => root.classList.remove('theme-anim'), 450)
 }

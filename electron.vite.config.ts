@@ -5,6 +5,13 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   main: {
     resolve: { alias: { '@shared': resolve('src/shared') } },
+    build: {
+      // youtubei.js lee `package.json` › bugs.url en sus avisos, y electron-builder quita
+      // `bugs` de los package.json de node_modules al empaquetar: en la app instalada el aviso
+      // reventaba con «Cannot read properties of undefined (reading 'url')» y tumbaba la
+      // búsqueda y la biblioteca. Empaquetada, el JSON queda incrustado completo.
+      externalizeDeps: { exclude: ['youtubei.js'] },
+    },
   },
   preload: {
     resolve: { alias: { '@shared': resolve('src/shared') } },

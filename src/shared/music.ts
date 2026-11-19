@@ -16,7 +16,15 @@ export interface MusicSection {
 }
 
 export type HomeResult =
-  | { ok: true; signedIn: boolean; sections: MusicSection[] }
+  | {
+      ok: true
+      signedIn: boolean
+      sections: MusicSection[]
+      /** Filtros de ánimo que da YouTube Music («Relax», «Energía»…), en su orden. */
+      filters: string[]
+      /** Filtro aplicado; null es «Todo». */
+      filter: string | null
+    }
   | { ok: false; message: string }
 
 /** Canción reproducible. Las de Spotify llegan sin videoId y se buscan en YouTube al sonar. */
@@ -61,6 +69,11 @@ export const MEDIA_SCHEME = 'dezzy-media'
 /** URL interna del audio de una canción; la sirve el proceso principal. */
 export function mediaUrl(videoId: string): string {
   return `${MEDIA_SCHEME}://track/${videoId}`
+}
+
+/** Pista de vídeo (sin audio) del videoclip, hasta la altura indicada. */
+export function videoUrl(videoId: string, maxHeight: number): string {
+  return `${MEDIA_SCHEME}://video/${videoId}?h=${maxHeight}`
 }
 
 export const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/

@@ -1,5 +1,8 @@
-import type { ArtistResult, AudioQuality, CollectionResult, HomeResult, LibraryResult, LyricsResult, SearchResult, StreamInfo, Track } from './music'
+import type { ConnectApi } from './connect'
+import type { AboutInfo, BackgroundResult, DesktopCommand, DesktopIcons, DesktopPrefs, DesktopState, IntegrationsState, NowPlayingInfo, ReleaseNote } from './desktop'
+import type { ArtistResult, AudioQuality, CollectionResult, HomeResult, LibraryResult, LyricsResult, MusicItem, SearchResult, StreamInfo, Track } from './music'
 import type {
+  ChartGenre,
   ChartResult,
   ChatMessage,
   DownloadsState,
@@ -10,11 +13,22 @@ import type {
   MapListener,
   PlayCount,
   RoomSettings,
+  PublicRoom,
+  RoomTheme,
   SocialComment,
+  ProfileStats,
   SocialState,
   SongStatsResult,
   TogetherEvent,
   TogetherState,
+  DayListen,
+  DownloadPrefs,
+  MyPlaylist,
+  PlaylistPrivacy,
+  PlaylistResult,
+  StatsPeriod,
+  StatsResult,
+  TimeTrip,
 } from './sections'
 
 /** Sesiones que el móvil puede pasar al escritorio. */
@@ -59,7 +73,8 @@ export interface DezzyApi {
     onChange(listener: (state: LinkState) => void): () => void
   }
   music: {
-    home(): Promise<HomeResult>
+    /** `filter` es uno de `HomeResult.filters`; sin él, «Todo». */
+    home(filter?: string | null): Promise<HomeResult>
     search(query: string): Promise<SearchResult>
     collection(kind: 'album' | 'playlist', id: string): Promise<CollectionResult>
     library(): Promise<LibraryResult>
@@ -70,9 +85,30 @@ export interface DezzyApi {
     artist(id: string): Promise<ArtistResult | null>
     /** Id del artista a partir de su nombre; null si no se encuentra. */
     findArtist(name: string): Promise<string | null>
+    /** Artistas (con foto) a partir de sus nombres. */
+    artistsByName(names: string[]): Promise<MusicItem[]>
     follow(id: string, follow: boolean): Promise<boolean>
     lyrics(track: Track): Promise<LyricsResult | null>
     streamInfo(videoId: string): Promise<StreamInfo | null>
+    /** Me gusta en la cuenta vinculada; false si no hay sesión. */
+    like(videoId: string, liked: boolean): Promise<boolean>
+    /** «Me gusta» de la cuenta vinculada; null sin sesión. */
+    likedIds(): Promise<string[] | null>
+    /** Id del videoclip de la canción; null si no hay uno claro. */
+    findVideo(track: Track): Promise<string | null>
+    /** Traduce línea a línea al idioma indicado; null si falla. */
+    translate(lines: string[], lang: string): Promise<string[] | null>
+  }
+  /** Mini reproductor (ventana aparte, siempre encima). */
+  mini: {
+    open(): void
+    /** Ventana principal → mini. */
+    state(state: MiniState): void
+    /** Mini → ventana principal. */
+    command(command: MiniCommand, arg?: number | string): void
+    onState(listener: (state: MiniState) => void): () => void
+    onCommand(listener: (command: { command: MiniCommand; arg: number | null }) => void): () => void
+    onClosed(listener: () => void): () => void
   }
   prefs: {
     /** Lo que el proceso principal necesita saber de Ajustes › Reproductor y audio. */
@@ -83,9 +119,22 @@ export interface DezzyApi {
     top(limit?: number): Promise<PlayCount[]>
     recent(limit?: number): Promise<PlayCount[]>
     clear(): Promise<void>
+    /** Segundos escuchados de verdad de una canción (para Estadísticas). */
+    listen(track: Track, seconds: number): void
+    stats(period: StatsPeriod): Promise<StatsResult>
+    /** Lo que sonó hace `daysAgo` días (0 = hoy). */
+    day(daysAgo: number): Promise<DayListen[]>
+    timeMachine(year: number): Promise<TimeTrip>
+  }
+  playlists: {
+    create(title: string, videoIds: string[], privacy: PlaylistPrivacy, description: string): Promise<PlaylistResult>
+    add(playlistId: string, videoIds: string[]): Promise<PlaylistResult>
+    mine(): Promise<MyPlaylist[]>
   }
   charts: {
     country(code: string, force?: boolean): Promise<ChartResult>
+    /** Top de un género en un país ('ZZ' = mundial). */
+    genre(code: string, genre: ChartGenre, force?: boolean): Promise<ChartResult>
     songStats(title: string, artist: string): Promise<SongStatsResult>
     genres(tracks: Track[]): Promise<GenreShare[]>
     mapListeners(): Promise<MapListener[]>
@@ -96,6 +145,10 @@ export interface DezzyApi {
     remove(videoId: string): Promise<DownloadsState>
     clearFinished(): Promise<DownloadsState>
     openFolder(): Promise<void>
+    setPaused(paused: boolean): Promise<DownloadsState>
+    retryFailed(): Promise<DownloadsState>
+    setPrefs(prefs: Partial<DownloadPrefs>): Promise<DownloadsState>
+    chooseFolder(): Promise<DownloadsState>
     onChange(listener: (state: DownloadsState) => void): () => void
   }
   social: {
@@ -110,11 +163,20 @@ export interface DezzyApi {
     messages(peer: string): Promise<ChatMessage[]>
     send(peer: string, text: string, track: Track | null): Promise<boolean>
     markRead(peer: string): void
+    /** Seguidores y seguidos de un perfil (cuentan los relés, puede tardar). */
+    stats(pubkey: string): Promise<ProfileStats>
+    /** Sube una foto o un video al almacén de fotos de la red (Blossom). URL o null. */
+    upload(bytes: Uint8Array, mime: string): Promise<string | null>
+    /** Cambia mi portada: URL o `preset:<id>`, más el video en bucle opcional. */
+    setBanner(banner: string | null, video: string | null): Promise<{ ok: true; state: SocialState } | { ok: false; message: string }>
     onChange(listener: (state: SocialState) => void): () => void
   }
   together: {
     get(): Promise<TogetherState>
-    create(name: string): Promise<TogetherState>
+    /** `isPublic` la anuncia en «Salas públicas» (también en el móvil). */
+    create(name: string, isPublic?: boolean, theme?: RoomTheme): Promise<TogetherState>
+    /** Salas públicas abiertas; null si el servidor no responde. */
+    rooms(): Promise<PublicRoom[] | null>
     join(code: string, name: string): Promise<TogetherState>
     leave(): Promise<TogetherState>
     approve(userId: string, ok: boolean): void
@@ -127,8 +189,67 @@ export interface DezzyApi {
       data: { track?: Track | null; position?: number; trackId?: string; insertNext?: boolean; queue?: Track[] },
     ): void
     bufferReady(trackId: string): void
+    /** Dónde va este oyente (posición en ms), para el panel del anfitrión. */
+    report(r: { trackId: string; position: number; playing: boolean; buffering: boolean }): void
     requestSync(): void
+    /** QR (data URL) con el enlace de la sala, el mismo que comparte el móvil. */
+    qr(code: string): Promise<string>
+    vote(suggestionId: string, vote: boolean): void
+    decide(suggestionId: string, ok: boolean): void
     onEvent(listener: (event: TogetherEvent) => void): () => void
   }
   openExternal(url: string): Promise<void>
+  connect: ConnectApi
+  desktop: {
+    get(): Promise<DesktopState>
+    setPrefs(patch: Partial<DesktopPrefs>): Promise<DesktopState>
+    resetShortcuts(): Promise<DesktopState>
+    icons(icons: Partial<DesktopIcons>): void
+    /** Lo que suena; `leader` = este ordenador manda (sólo él hace scrobble). */
+    nowPlaying(info: NowPlayingInfo, leader: boolean): void
+    onCommand(listener: (command: DesktopCommand) => void): () => void
+  }
+  appearance: {
+    /** Imagen o video del PC; null si se cancela. */
+    pickBackground(kind: 'image' | 'video'): Promise<BackgroundResult | null>
+    backgroundFromUrl(url: string): Promise<BackgroundResult>
+    clearBackground(): Promise<void>
+  }
+  integrations: {
+    get(): Promise<IntegrationsState>
+    discord(patch: { enabled?: boolean; showCover?: boolean }): Promise<IntegrationsState>
+    lastfmConnect(): Promise<IntegrationsState>
+    lastfmDisconnect(): Promise<IntegrationsState>
+    lbConnect(token: string): Promise<IntegrationsState>
+    lbDisconnect(): Promise<IntegrationsState>
+    scrobble(track: Track, startedAt: number, duration: number): void
+    onChange(listener: (state: IntegrationsState) => void): () => void
+  }
+  about: {
+    get(): Promise<AboutInfo>
+    check(): Promise<AboutInfo>
+    setCheckOnStart(on: boolean): Promise<AboutInfo>
+    notes(): Promise<ReleaseNote[]>
+    install(): void
+    report(): void
+    onChange(listener: (info: AboutInfo) => void): () => void
+  }
+}
+
+export type MiniCommand = 'toggle' | 'next' | 'prev' | 'seek' | 'like' | 'expand' | 'size' | 'ready'
+
+/** Lo que pinta el mini reproductor. */
+export interface MiniState {
+  title: string
+  artists: string
+  thumbnail: string | null
+  playing: boolean
+  loading: boolean
+  position: number
+  duration: number
+  liked: boolean
+  /** Línea de la letra que suena y la siguiente (si hay letra sincronizada). */
+  line: string | null
+  next: string | null
+  tint: string | null
 }

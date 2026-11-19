@@ -1,21 +1,30 @@
 import { app, BrowserWindow, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { join } from 'node:path'
 import type { AccountProfile } from '@shared/accounts'
+import type { ConnectMessage } from '@shared/connect'
 import { clearAccounts, getAccount, publicState, replaceAccounts, setAccount, type StoredAccount } from './accountStore'
 import { cancel as cancelLink, initLink, linkState, start as startLink, type LinkedSessions } from './link'
 import { youtubeProfile } from './providers/youtube'
-import { findArtistId, getArtist, getCollection, getHome, getUpNext, matchTrack, search, setArtistSubscribed, youtubeLibrary } from './music'
+import { artistsByName, findArtistId, findMusicVideo, getArtist, getCollection, getHome, getUpNext, likedIds, matchTrack, search, setArtistSubscribed, setLiked, youtubeLibrary } from './music'
+import { translateLines } from './translate'
+import * as mini from './mini'
 import { getLyrics } from './lyrics'
 import { clearHistory, setHistoryDuration } from './history'
 import { spotifyCollection, spotifyLibrary, spotifyProfile } from './providers/spotifyApi'
-import { handleMediaScheme, prefetchStream, registerMediaScheme, setLocalSource, setQuality, streamInfo } from './stream'
+import { handleMediaScheme, prefetchStream, registerMediaScheme, setLocalSource, setQuality, streamInfo, warmUpStreaming } from './stream'
 import { shutdownPoToken } from './potoken'
 import { VIDEO_ID_RE, type CollectionResult, type LibraryResult, type Track } from '@shared/music'
 import { closeMapPool } from './p2pmap'
 import * as downloads from './downloads'
 import * as social from './social'
 import * as together from './together'
+import * as connect from './connect'
 import { registerSectionsIpc } from './sectionsIpc'
+import { registerDesktopIpc } from './desktopIpc'
+import * as desktop from './desktop'
+import * as integrations from './integrations'
+import * as updates from './updates'
+import type { DesktopCommand } from '@shared/desktop'
 
 const SURFACE = '#1A1112'
 const ON_SURFACE_VARIANT = '#D7C1C2'
@@ -40,10 +49,16 @@ function createMainWindow(): void {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
+      // Con el mini reproductor la ventana está oculta y debe seguir mandando el estado.
+      backgroundThrottling: false,
     },
   })
 
-  mainWindow.once('ready-to-show', () => mainWindow?.show())
+  // Arrancado con Windows: se queda en la bandeja hasta que lo abras.
+  mainWindow.once('ready-to-show', () => {
+    if (!desktop.START_HIDDEN) mainWindow?.show()
+  })
+  desktop.attachWindow(mainWindow)
   mainWindow.on('closed', () => {
     mainWindow = null
     // Las ventanas ocultas (BotGuard, token de Spotify) no deben mantener viva la app.
@@ -57,6 +72,15 @@ function createMainWindow(): void {
   } else {
     void mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
   }
+}
+
+/** Muestra la ventana principal (desde la bandeja, un aviso o un atajo global). */
+function showMainWindow(): void {
+  if (!mainWindow) return
+  if (mini.isMiniOpen()) mini.closeMini()
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
 }
 
 /** Sólo la ventana principal puede usar la API de Dezzy. */
@@ -88,6 +112,7 @@ async function storeLinkedSessions(sessions: LinkedSessions): Promise<void> {
   }
   replaceAccounts(accounts)
   social.setSocialKey(sessions.social?.sk ?? null)
+  connect.setConnectKey(sessions.connect?.key ?? null)
   broadcastAccounts()
   // El perfil de Spotify necesita la sesión ya guardada para pedir el token.
   const spotify = getAccount('spotify')
@@ -103,12 +128,14 @@ async function storeLinkedSessions(sessions: LinkedSessions): Promise<void> {
 
 function registerIpc(): void {
   registerSectionsIpc(fromMainWindow)
+  registerDesktopIpc(fromMainWindow)
   ipcMain.handle('accounts:get', (event) => (fromMainWindow(event) ? publicState() : null))
 
   ipcMain.handle('accounts:unlink', (event) => {
     if (!fromMainWindow(event)) return publicState()
     clearAccounts()
     social.setSocialKey(null)
+    connect.setConnectKey(null)
     broadcastAccounts()
     return publicState()
   })
@@ -116,7 +143,9 @@ function registerIpc(): void {
   ipcMain.handle('link:start', (event) => (fromMainWindow(event) ? startLink() : linkState()))
   ipcMain.handle('link:cancel', (event) => (fromMainWindow(event) ? cancelLink() : linkState()))
 
-  ipcMain.handle('music:home', (event) => (fromMainWindow(event) ? getHome() : null))
+  ipcMain.handle('music:home', (event, filter: unknown) =>
+    fromMainWindow(event) ? getHome(typeof filter === 'string' ? filter.slice(0, 80) : null) : null,
+  )
 
   ipcMain.handle('music:search', (event, query: unknown) => {
     if (!fromMainWindow(event) || typeof query !== 'string' || !query.trim()) return null
@@ -156,6 +185,12 @@ function registerIpc(): void {
     return getArtist(id)
   })
 
+  ipcMain.handle('music:artistsByName', (event, names: unknown) => {
+    if (!fromMainWindow(event) || !Array.isArray(names)) return []
+    const list = names.filter((n): n is string => typeof n === 'string' && n.trim().length > 0).slice(0, 16)
+    return artistsByName(list.map((n) => n.trim().slice(0, 120))).catch(() => [])
+  })
+
   ipcMain.handle('music:findArtist', (event, name: unknown) => {
     if (!fromMainWindow(event) || typeof name !== 'string' || !name.trim()) return null
     return findArtistId(name.slice(0, 200)).catch(() => null)
@@ -177,6 +212,47 @@ function registerIpc(): void {
     })
   })
 
+  ipcMain.handle('music:like', (event, videoId: unknown, liked: unknown) => {
+    if (!fromMainWindow(event) || typeof videoId !== 'string' || !VIDEO_ID_RE.test(videoId)) return false
+    return setLiked(videoId, liked === true).catch(() => false)
+  })
+
+  ipcMain.handle('music:likedIds', (event) => {
+    if (!fromMainWindow(event)) return null
+    return likedIds().catch(() => null)
+  })
+
+  ipcMain.handle('music:findVideo', (event, track: Track | undefined) => {
+    if (!fromMainWindow(event) || typeof track?.title !== 'string') return null
+    const duration = typeof track.duration === 'number' && Number.isFinite(track.duration) ? track.duration : null
+    const artists = typeof track.artists === 'string' ? track.artists.slice(0, 200) : ''
+    return findMusicVideo(track.title.slice(0, 200), artists, duration).catch(() => null)
+  })
+
+  ipcMain.handle('music:translate', async (event, lines: unknown, lang: unknown) => {
+    if (!fromMainWindow(event) || !Array.isArray(lines) || typeof lang !== 'string' || !/^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(lang)) {
+      return null
+    }
+    const clean = lines.slice(0, 400).map((l) => (typeof l === 'string' ? l.slice(0, 500) : ''))
+    return translateLines(clean, lang).catch(() => null)
+  })
+
+  // Mini reproductor: la ventana principal manda el estado; la mini, las órdenes.
+  ipcMain.on('mini:open', (event) => {
+    if (fromMainWindow(event)) mini.openMini()
+  })
+  ipcMain.on('mini:state', (event, state: unknown) => {
+    if (fromMainWindow(event) && state && typeof state === 'object') mini.sendToMini('mini:state', state)
+  })
+  ipcMain.on('mini:command', (event, command: unknown, arg: unknown) => {
+    if (!mini.isMiniSender(event.sender) || typeof command !== 'string') return
+    if (command === 'expand') mini.closeMini()
+    else if (command === 'size') mini.setMiniSize(arg === 'card' ? 'card' : 'bar')
+    else if (/^(toggle|next|prev|seek|like|ready)$/.test(command)) {
+      mainWindow?.webContents.send('mini:command', { command, arg: typeof arg === 'number' ? arg : null })
+    }
+  })
+
   ipcMain.handle('music:streamInfo', (event, videoId: unknown) => {
     if (!fromMainWindow(event) || typeof videoId !== 'string' || !VIDEO_ID_RE.test(videoId)) return null
     return streamInfo(videoId)
@@ -191,6 +267,28 @@ function registerIpc(): void {
 
   ipcMain.handle('history:clear', (event) => {
     if (fromMainWindow(event)) clearHistory()
+  })
+
+  ipcMain.handle('connect:get', (event) => (fromMainWindow(event) ? connect.connectState() : null))
+  ipcMain.on('connect:search', (event) => {
+    if (fromMainWindow(event)) connect.search()
+  })
+  ipcMain.handle('connect:open', (event, id: unknown) => {
+    if (!fromMainWindow(event) || typeof id !== 'string' || !/^[0-9a-f]{16}$/.test(id)) {
+      return { ok: false, message: 'Dispositivo no válido' }
+    }
+    return connect.open(id)
+  })
+  ipcMain.on('connect:send', (event, message: unknown) => {
+    if (!fromMainWindow(event) || !message || typeof message !== 'object') return
+    if (JSON.stringify(message).length > 400_000) return
+    connect.send(message as ConnectMessage)
+  })
+  ipcMain.on('connect:close', (event) => {
+    if (fromMainWindow(event)) connect.close()
+  })
+  ipcMain.on('connect:forget', (event, id: unknown) => {
+    if (fromMainWindow(event) && typeof id === 'string' && /^[0-9a-f]{16}$/.test(id)) connect.forget(id)
   })
 
   ipcMain.handle('shell:openExternal', async (event, url: unknown) => {
@@ -215,14 +313,16 @@ function hardenWebContents(): void {
   })
 }
 
+// Sólo en desarrollo: DEZZY_PROFILE=b abre otra copia con sus propios datos (para probar Dispositivos).
+const profile = process.env['DEZZY_PROFILE']
+if (!app.isPackaged && profile && /^[a-z0-9-]{1,20}$/.test(profile)) {
+  app.setPath('userData', `${app.getPath('userData')}-${profile}`)
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
-  app.on('second-instance', () => {
-    if (!mainWindow) return
-    if (mainWindow.isMinimized()) mainWindow.restore()
-    mainWindow.focus()
-  })
+  app.on('second-instance', () => showMainWindow())
 
   app.setAppUserModelId('com.dezzy.desktop')
   hardenWebContents()
@@ -230,6 +330,8 @@ if (!app.requestSingleInstanceLock()) {
 
   void app.whenReady().then(() => {
     handleMediaScheme()
+    // Sesión de streaming y PoToken listos antes de la primera canción.
+    setTimeout(warmUpStreaming, 2_500)
     initLink({
       onState: (state) => mainWindow?.webContents.send('link:changed', state),
       onSessions: storeLinkedSessions,
@@ -239,16 +341,27 @@ if (!app.requestSingleInstanceLock()) {
     downloads.initDownloads((state) => send('downloads:changed', state))
     social.initSocial((state) => send('social:changed', state))
     together.initTogether((event) => send('together:event', event))
+    connect.initConnect((event) => send('connect:event', event))
     registerIpc()
     createMainWindow()
+    mini.initMini(() => mainWindow)
+    const command = (c: DesktopCommand): void => send('desktop:command', c)
+    desktop.initDesktop({ main: () => mainWindow, command, openMini: () => command('mini'), show: showMainWindow, onTrack: () => undefined })
+    integrations.initIntegrations((state) => send('integrations:changed', state))
+    updates.initUpdates((info) => send('about:changed', info))
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createMainWindow()
     })
   })
 
   app.on('before-quit', () => {
+    desktop.markQuitting()
+    desktop.closeDesktop()
+    integrations.closeIntegrations()
+    updates.installOnExit()
     cancelLink()
     together.closeTogether()
+    connect.closeConnect()
     social.closeSocial()
     closeMapPool()
     shutdownPoToken()

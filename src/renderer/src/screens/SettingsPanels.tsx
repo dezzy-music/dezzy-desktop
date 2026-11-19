@@ -1,5 +1,8 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import type { DownloadsState } from '@shared/sections'
+import type { BackgroundResult } from '@shared/desktop'
 import { Icon } from '../components/Icon'
+import { formatBytes } from '../components/Section'
 import { PALETTES } from '../lib/palette'
 import { useSettings, type Settings } from '../store/settings'
 
@@ -73,6 +76,135 @@ const ANIMS: [Settings['lyricsAnim'], string][] = [
   ['none', 'Sin animación'],
 ]
 
+function RangeRow({ k, title, sub, min, max, unit }: { k: 'dzBlur' | 'dzOpacity'; title: string; sub: string; min: number; max: number; unit: string }) {
+  const value = useSettings((s) => s[k])
+  const set = useSettings((s) => s.set)
+  // «Desactivar efectos de desenfoque» manda sobre este control: se dice y se puede deshacer aquí.
+  const blurOff = useSettings((s) => s.disableBlur) && k === 'dzBlur'
+  return (
+    <Row title={title} sub={blurOff ? 'Está desactivado en «Desactivar efectos de desenfoque»' : sub}>
+      {blurOff ? (
+        <button type="button" className="btn tonal" onClick={() => set('disableBlur', false)}>
+          Activar desenfoque
+        </button>
+      ) : (
+      <span className="set-range">
+        <input
+          type="range"
+          className="range"
+          min={min}
+          max={max}
+          step={1}
+          value={value}
+          aria-label={title}
+          aria-valuetext={`${value} ${unit}`}
+          style={{ '--pct': `${((value - min) / (max - min)) * 100}%` } as CSSProperties}
+          onChange={(e) => set(k, Number(e.target.value))}
+        />
+        <small>
+          {value} {unit}
+        </small>
+      </span>
+      )}
+    </Row>
+  )
+}
+
+/** Fondo y cristal de Dezzy Style. El archivo se copia a la carpeta de Dezzy. */
+function DezzyStyleRows() {
+  const s = useSettings()
+  const [url, setUrl] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function run(task: Promise<BackgroundResult | null>): Promise<void> {
+    setBusy(true)
+    setError('')
+    try {
+      const r = await task
+      if (!r) return
+      if (!r.ok) {
+        setError(r.error)
+        return
+      }
+      s.set('dzBg', r.url)
+      s.set('dzBgKind', r.kind)
+      s.set('dzBgName', r.name)
+      setUrl('')
+    } catch {
+      setError('No se pudo poner ese fondo.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function clear(): Promise<void> {
+    await window.dezzy.appearance.clearBackground()
+    s.set('dzBg', '')
+    s.set('dzBgName', '')
+  }
+
+  return (
+    <div className="dz-settings">
+      <div className="set-row">
+        <div className="dz-bg-current">
+          <span className="dz-thumb">
+            {s.dzBg && s.dzBgKind === 'video' && <video src={s.dzBg} muted autoPlay loop playsInline />}
+            {s.dzBg && s.dzBgKind === 'image' && <img src={s.dzBg} alt="" />}
+          </span>
+          <div className="set-text">
+            <b>Fondo</b>
+            <small>{s.dzBg ? `${s.dzBgKind === 'video' ? 'Video' : 'Imagen'}: ${s.dzBgName}` : 'Sin fondo: se usa el degradado de Dezzy'}</small>
+          </div>
+        </div>
+        <div className="dz-bg-actions">
+          <button className="btn tonal" disabled={busy} onClick={() => void run(window.dezzy.appearance.pickBackground('image'))}>
+            <Icon name="image" />
+            Imagen del PC
+          </button>
+          <button className="btn tonal" disabled={busy} onClick={() => void run(window.dezzy.appearance.pickBackground('video'))}>
+            <Icon name="movie" />
+            Video del PC
+          </button>
+          {s.dzBg && (
+            <button className="btn text" disabled={busy} onClick={() => void clear()}>
+              Quitar
+            </button>
+          )}
+        </div>
+      </div>
+      <form
+        className="set-row dz-url-row"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (url.trim()) void run(window.dezzy.appearance.backgroundFromUrl(url.trim()))
+        }}
+      >
+        <div className="set-text">
+          <b>Desde una URL</b>
+          <small>Una imagen o un video que empiece por https://</small>
+        </div>
+        <span className="dz-url">
+          <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" aria-label="URL del fondo" spellCheck={false} />
+          <button className="btn tonal" type="submit" disabled={busy || !url.trim()}>
+            {busy ? 'Bajando…' : 'Usar'}
+          </button>
+        </span>
+      </form>
+      {error && (
+        <small className="set-note dz-error" role="alert">
+          {error}
+        </small>
+      )}
+      <Row title="Cristal" sub="Color de los paneles">
+        <Segmented k="dzGlass" label="Cristal" options={[['dark', 'Oscuro'], ['light', 'Claro']]} />
+      </Row>
+      <RangeRow k="dzBlur" title="Desenfoque" sub="Cuánto se emborrona el fondo detrás de los paneles" min={0} max={60} unit="px" />
+      <RangeRow k="dzOpacity" title="Opacidad" sub="Menos opacidad deja ver más el fondo" min={5} max={90} unit="%" />
+    </div>
+  )
+}
+
 export function AppearancePanel() {
   const s = useSettings()
   const [allPalettes, setAllPalettes] = useState(false)
@@ -85,10 +217,11 @@ export function AppearancePanel() {
         <p className="hint">Los cambios se aplican al momento y sólo en este ordenador.</p>
 
         <h3 className="set-group">Tema</h3>
-        <Row title="Tema oscuro" sub="El escritorio de Dezzy nace oscuro; «Seguir sistema» usa el de Windows.">
-          <Segmented k="theme" label="Tema oscuro" options={[['system', 'Seguir sistema'], ['dark', 'Encendido'], ['light', 'Apagado']]} />
+        <Row title="Tema" sub="«Sistema» usa el de Windows. Dezzy Style pone tu imagen o video detrás de paneles de cristal.">
+          <Segmented k="theme" label="Tema" options={[['system', 'Sistema'], ['light', 'Claro'], ['dark', 'Oscuro'], ['dezzy', 'Dezzy Style']]} />
         </Row>
-        <Switch k="pureBlack" title="Negro puro" sub="Fondos negros, ideal para pantallas OLED" disabled={s.theme === 'light'} />
+        {s.theme === 'dezzy' && <DezzyStyleRows />}
+        <Switch k="pureBlack" title="Negro puro" sub="Fondos negros, ideal para pantallas OLED" disabled={s.theme === 'light' || s.theme === 'dezzy'} />
         <Switch k="dynamicColor" title="Activar el tema dinámico" sub="Los colores de la app siguen a la portada de lo que suena" />
         <div className="set-row column">
           <div className="set-text">
@@ -131,7 +264,7 @@ export function AppearancePanel() {
             ))}
           </div>
         </div>
-        <Switch k="disableBlur" title="Canvas de Canciones" sub="Vídeo corto de fondo en Reproduciendo, si la canción lo tiene" soon />
+        <Switch k="canvas" title="Canvas de Canciones" sub="Vídeo corto de la canción en el panel derecho y en Reproduciendo, si lo tiene" />
         <Switch k="disableBlur" title="Canvas de Artistas" sub="Cabecera en movimiento en la página del artista" soon />
         <Switch k="disableBlur" title="Desactivar efectos de desenfoque" sub="Ayuda en ordenadores con gráficos modestos" />
 
@@ -254,7 +387,36 @@ export function PlayerPanel() {
       </Row>
       <Switch k="normalize" title="Normalizar volumen" sub="Todas las canciones suenan a un volumen parecido" />
       <Switch k="skipSilence" title="Saltar silencio" sub="Se salta los silencios largos al principio y al final" />
-      <Switch k="normalize" title="Fundido entre canciones" sub="Una entra mientras la otra se apaga" soon />
+      <Row
+        title="Fundido entre canciones"
+        sub={s.crossfade ? `La canción se apaga en los últimos ${s.crossfade} s y la siguiente entra suave` : 'Desactivado'}
+      >
+        <span className="set-range">
+          <input
+            type="range"
+            className="range"
+            min={0}
+            max={12}
+            step={1}
+            value={s.crossfade}
+            aria-label="Segundos de fundido"
+            aria-valuetext={s.crossfade ? `${s.crossfade} segundos` : 'Desactivado'}
+            style={{ '--pct': `${(s.crossfade / 12) * 100}%` } as CSSProperties}
+            onChange={(e) => s.set('crossfade', Number(e.target.value))}
+          />
+          <small>{s.crossfade ? `${s.crossfade} s` : 'No'}</small>
+        </span>
+      </Row>
+      <small className="set-note">Con Dezzy Connect sonando en ambos dispositivos no hay fundido, para no romper la sincronía.</small>
+      <Row title="Calidad del videoclip" sub="Más calidad gasta más datos">
+        <select className="select" value={s.videoQuality} onChange={(e) => s.set('videoQuality', Number(e.target.value))}>
+          {[360, 480, 720, 1080].map((h) => (
+            <option key={h} value={h}>
+              {h}p
+            </option>
+          ))}
+        </select>
+      </Row>
 
       <h3 className="set-group">Cola</h3>
       <Switch k="persistentQueue" title="Cola persistente" sub="Recupera la cola y la posición al volver a abrir Dezzy" />
@@ -292,3 +454,80 @@ export function PlayerPanel() {
     </div>
   )
 }
+
+const LIMITS: [number, string][] = [
+  [0, 'Sin límite'],
+  [5, '5 GB'],
+  [10, '10 GB'],
+  [20, '20 GB'],
+  [40, '40 GB'],
+  [100, '100 GB'],
+]
+
+export function DownloadsPanel() {
+  const [state, setState] = useState<DownloadsState | null>(null)
+  useEffect(() => {
+    void window.dezzy.downloads.get().then(setState)
+    return window.dezzy.downloads.onChange(setState)
+  }, [])
+  const prefs = state?.prefs
+
+  return (
+    <div className="set-col">
+      <h2>Descargas</h2>
+      <p className="hint">Las canciones descargadas suenan sin conexión y no gastan datos.</p>
+
+      <Row title="Carpeta" sub={prefs?.folder ?? '…'}>
+        <span style={{ display: 'flex', gap: 8 }}>
+          <button className="btn outlined" onClick={() => void window.dezzy.downloads.openFolder()}>
+            <Icon name="folder_open" /> Abrir
+          </button>
+          <button className="btn tonal" onClick={() => void window.dezzy.downloads.chooseFolder().then(setState)}>
+            Cambiar…
+          </button>
+        </span>
+      </Row>
+      <small className="set-note">Lo ya descargado se queda en su carpeta; lo nuevo se guarda en la que elijas.</small>
+
+      <Row title="Límite de espacio" sub={`Ahora ocupan ${formatBytes(state?.totalBytes ?? 0)}`}>
+        <select
+          className="select"
+          aria-label="Límite de espacio"
+          value={prefs?.limitGB ?? 0}
+          onChange={(e) => void window.dezzy.downloads.setPrefs({ limitGB: Number(e.target.value) }).then(setState)}
+        >
+          {LIMITS.map(([v, label]) => (
+            <option key={v} value={v}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </Row>
+
+      <Row title="Descargas a la vez" sub="Más a la vez termina antes, pero usa más red">
+        <span className="segmented" role="radiogroup" aria-label="Descargas a la vez">
+          {[1, 2, 3, 4].map((n) => (
+            <button
+              key={n}
+              role="radio"
+              aria-checked={prefs?.concurrency === n}
+              className={prefs?.concurrency === n ? 'on' : undefined}
+              onClick={() => void window.dezzy.downloads.setPrefs({ concurrency: n }).then(setState)}
+            >
+              {n}
+            </button>
+          ))}
+        </span>
+      </Row>
+
+      <h3 className="set-group">Calidad</h3>
+      <Row title="Calidad normal" sub="La mejor que da el catálogo para cada canción (Opus o AAC)">
+        <span className="badge">Automática</span>
+      </Row>
+      <Row title="Preferir lossless" sub="FLAC real cuando esté disponible. Llegará con el resolver de Dezzy." disabled>
+        <span className="badge">Pronto</span>
+      </Row>
+    </div>
+  )
+}
+

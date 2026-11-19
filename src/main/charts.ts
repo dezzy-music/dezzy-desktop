@@ -12,7 +12,10 @@ import type { Track } from '@shared/music'
 import {
   COUNTRY_CODES,
   GLOBAL,
+  countryName,
+  CHART_GENRES,
   type ChartEntry,
+  type ChartGenre,
   type ChartResult,
   type CountryStats,
   type GenreShare,
@@ -372,4 +375,98 @@ export async function chartGenres(tracks: Track[]): Promise<GenreShare[]> {
     .map(([genre, n]) => ({ genre, share: n / known }))
     .sort((a, b) => b.share - a.share)
     .slice(0, 6)
+}
+
+// ── Top por género (tienda de iTunes) ──────────────────────────────────────────
+
+const GENRE_IDS: Record<Exclude<ChartGenre, 'all'>, number> = {
+  pop: 14,
+  latino: 12,
+  regional: 1123,
+  rock: 21,
+  hiphop: 18,
+  electronica: 7,
+  kpop: 51,
+  alternativa: 20,
+}
+/** El top mundial de un género sale de sumar los tops de estos mercados (puntos por puesto). */
+const WORLD_MARKETS = ['US', 'GB', 'MX', 'BR', 'ES', 'DE', 'FR', 'JP', 'KR', 'AR', 'CO', 'CA']
+const genreCache = new Map<string, { title: string; tracks: Track[]; at: number }>()
+const genreInFlight = new Map<string, Promise<ChartResult>>()
+
+interface ItunesEntry {
+  'im:name'?: { label?: string }
+  'im:artist'?: { label?: string }
+  'im:collection'?: { 'im:name'?: { label?: string } }
+  'im:image'?: { label?: string }[]
+}
+
+async function itunesGenre(cc: string, id: number): Promise<Track[]> {
+  const res = await fetch(`https://itunes.apple.com/${cc.toLowerCase()}/rss/topsongs/limit=${SONGS_PER_COUNTRY}/genre=${id}/json`)
+  if (!res.ok) throw new Error(`Error ${res.status}`)
+  const data = (await res.json()) as { feed?: { entry?: ItunesEntry | ItunesEntry[] } }
+  const raw = data.feed?.entry
+  const list = Array.isArray(raw) ? raw : raw ? [raw] : []
+  return list
+    .map((e): Track => {
+      const img = e['im:image']?.at(-1)?.label ?? null
+      return {
+        videoId: null,
+        title: e['im:name']?.label?.trim() ?? '',
+        artists: e['im:artist']?.label?.trim() ?? '',
+        album: e['im:collection']?.['im:name']?.label ?? null,
+        thumbnail: img ? img.replace(/\/\d+x\d+bb\./, '/600x600bb.') : null,
+        duration: null,
+      }
+    })
+    .filter((t) => t.title && t.artists)
+}
+
+async function worldGenre(id: number): Promise<Track[]> {
+  const lists = await Promise.allSettled(WORLD_MARKETS.map((cc) => itunesGenre(cc, id)))
+  const score = new Map<string, { track: Track; points: number }>()
+  for (const r of lists) {
+    if (r.status !== 'fulfilled') continue
+    r.value.forEach((track, i) => {
+      const key = `${normalize(cleanTitle(track.title))}|${normalize(track.artists.split(/,|&/)[0] ?? '')}`
+      const e = score.get(key) ?? { track, points: 0 }
+      e.points += SONGS_PER_COUNTRY + 1 - i
+      score.set(key, e)
+    })
+  }
+  if (!score.size && lists.every((r) => r.status === 'rejected')) throw new Error('Sin conexión')
+  return [...score.values()].sort((a, b) => b.points - a.points).slice(0, SONGS_PER_COUNTRY).map((e) => e.track)
+}
+
+function genreResult(code: string, title: string, tracks: Track[], at: number): ChartResult {
+  // Sin foto anterior: no se marcan como «Nuevo».
+  return { ok: true, code, title, entries: tracks.map((track, i) => ({ track, rank: i + 1, previous: i + 1 })), updatedAt: at }
+}
+
+export function genreChart(code: string, genre: ChartGenre, force = false): Promise<ChartResult> {
+  if (genre === 'all') return countryChart(code, force)
+  if (!validCode(code)) return Promise.resolve({ ok: false, message: 'País no válido' })
+  const key = `${code}|${genre}`
+  const cached = genreCache.get(key)
+  if (!force && cached && Date.now() - cached.at < LOCAL_TTL_MS) return Promise.resolve(genreResult(code, cached.title, cached.tracks, cached.at))
+  let pending = genreInFlight.get(key)
+  if (!pending) {
+    const label = CHART_GENRES.find(([g]) => g === genre)?.[1] ?? genre
+    const title = `Top ${label} · ${countryName(code)}`
+    const id = GENRE_IDS[genre]
+    pending = (code === GLOBAL ? worldGenre(id) : itunesGenre(code, id))
+      .then((tracks): ChartResult => {
+        if (!tracks.length) return { ok: false, message: 'Este país no tiene top de ese género ahora mismo' }
+        const at = Date.now()
+        genreCache.set(key, { title, tracks, at })
+        return genreResult(code, title, tracks, at)
+      })
+      .catch((error): ChartResult => {
+        if (cached) return genreResult(code, cached.title, cached.tracks, cached.at)
+        return { ok: false, message: error instanceof Error ? error.message : String(error) }
+      })
+      .finally(() => genreInFlight.delete(key))
+    genreInFlight.set(key, pending)
+  }
+  return pending
 }

@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import type { Track } from '@shared/music'
 
 export type Route =
   | 'home'
@@ -12,8 +13,12 @@ export type Route =
   | 'together'
   | 'downloads'
   | 'settings'
+  | 'stats'
+  | 'timemachine'
 
 /** Playlist o álbum abierto; título y portada se muestran mientras carga. */
+export type SettingsSection = 'link' | 'appearance' | 'player' | 'downloads' | 'shortcuts' | 'integrations' | 'windows' | 'about'
+
 export interface OpenCollection {
   kind: 'album' | 'playlist'
   id: string
@@ -35,6 +40,15 @@ interface Place {
 }
 
 const ONBOARDING_KEY = 'dezzy.onboarding.done'
+const NOW_PANEL_KEY = 'dezzy.nowPanel'
+
+function readNowPanel(): boolean {
+  try {
+    return localStorage.getItem(NOW_PANEL_KEY) !== '0'
+  } catch {
+    return true
+  }
+}
 
 function readOnboarding(): boolean {
   try {
@@ -55,9 +69,23 @@ interface UiStore {
   /** País que el Mapa musical abre seleccionado (viene de Rankings). */
   mapFocus: string | null
   queueOpen: boolean
+  /** Panel derecho «Reproduciendo» (Canvas, artista, siguiente). La cola lo tapa mientras está abierta. */
+  nowPanelOpen: boolean
   /** Reproduciendo a pantalla completa. */
   nowPlaying: boolean
+  /** Apartado de Ajustes que se abre la próxima vez. */
+  settingsSection: SettingsSection | null
+  /** Diálogo «Nueva playlist» / «Añadir a playlist» abierto con estas canciones. */
+  playlistDialog: { tracks: Track[]; hint: string | null; name: string } | null
+  /** Aviso breve abajo (se va solo). */
+  toast: { id: number; text: string } | null
   navigate(route: Route): void
+  /** Abre una pantalla encima de la actual (Atrás vuelve). */
+  openPage(route: Route): void
+  openSettings(section: SettingsSection): void
+  openPlaylistDialog(tracks: Track[], hint?: string | null, name?: string): void
+  closePlaylistDialog(): void
+  showToast(text: string): void
   showOnMap(code: string): void
   openCollection(collection: OpenCollection): void
   openArtist(artist: OpenArtist): void
@@ -65,6 +93,7 @@ interface UiStore {
   setSearchQuery(query: string): void
   finishOnboarding(): void
   toggleQueue(open?: boolean): void
+  toggleNowPanel(open?: boolean): void
   setNowPlaying(open: boolean): void
 }
 
@@ -79,9 +108,30 @@ export const useUi = create<UiStore>((set) => ({
   onboardingDone: readOnboarding(),
   mapFocus: null,
   queueOpen: false,
+  nowPanelOpen: readNowPanel(),
   nowPlaying: false,
+  settingsSection: null,
+  playlistDialog: null,
+  toast: null,
   navigate(route) {
     set({ route, stack: [], nowPlaying: false })
+  },
+  openPage(route) {
+    set((s) => (s.route === route ? {} : { route, stack: [...s.stack, here(s)].slice(-20), nowPlaying: false }))
+  },
+  openPlaylistDialog(tracks, hint = null, name = '') {
+    set({ playlistDialog: { tracks: tracks.slice(0, 500), hint, name } })
+  },
+  closePlaylistDialog() {
+    set({ playlistDialog: null })
+  },
+  showToast(text) {
+    const id = Date.now()
+    set({ toast: { id, text } })
+    window.setTimeout(() => set((s) => (s.toast?.id === id ? { toast: null } : {})), 3500)
+  },
+  openSettings(section) {
+    set({ route: 'settings', stack: [], nowPlaying: false, settingsSection: section })
   },
   openCollection(collection) {
     set((s) => ({ collection, route: 'collection', stack: [...s.stack, here(s)].slice(-20), nowPlaying: false }))
@@ -112,6 +162,17 @@ export const useUi = create<UiStore>((set) => ({
   },
   toggleQueue(open) {
     set((s) => ({ queueOpen: open ?? !s.queueOpen }))
+  },
+  toggleNowPanel(open) {
+    set((s) => {
+      const next = open ?? (s.queueOpen ? true : !s.nowPanelOpen)
+      try {
+        localStorage.setItem(NOW_PANEL_KEY, next ? '1' : '0')
+      } catch {
+        // Sin almacenamiento: dura hasta cerrar la app.
+      }
+      return { nowPanelOpen: next, queueOpen: next ? false : s.queueOpen }
+    })
   },
   setNowPlaying(nowPlaying) {
     set({ nowPlaying })

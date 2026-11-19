@@ -9,13 +9,27 @@ import './styles/theme.css'
 import './styles/app.css'
 import './styles/sections.css'
 import './styles/player.css'
-import { App } from './App'
-import { initTheme } from './lib/palette'
-
-initTheme()
-
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-)
+import './styles/connect.css'
+import './styles/dezzy.css'
+const root = createRoot(document.getElementById('root')!)
+// La ventana del mini reproductor sólo pinta; no carga la app (ni su audio).
+if (location.hash === '#mini') {
+  void import('./screens/MiniPlayer').then(({ MiniPlayer }) =>
+    root.render(
+      <StrictMode>
+        <MiniPlayer />
+      </StrictMode>,
+    ),
+  )
+} else {
+  // La paleta y la app importan el reproductor: sólo en la ventana principal.
+  void Promise.all([import('./lib/palette'), import('./App'), import('./store/likes')]).then(([{ initTheme }, { App }, { startLikesSync }]) => {
+    initTheme()
+    startLikesSync()
+    root.render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    )
+  })
+}

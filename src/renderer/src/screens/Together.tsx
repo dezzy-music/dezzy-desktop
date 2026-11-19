@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Track } from '@shared/music'
-import type { RoomSettings, TogetherState } from '@shared/sections'
+import { ROOM_THEMES, type PublicRoom, type RoomSettings, type RoomSuggestion, type RoomTheme, type TogetherState } from '@shared/sections'
 import { Avatar } from '../components/Brand'
 import { Icon } from '../components/Icon'
 import { TopBar } from '../components/Layout'
 import { StateBox, Thumb } from '../components/Section'
 import { linkedProfile, useAccounts } from '../store/accounts'
-import { formatTime, usePlayer } from '../store/player'
+import { currentTrack, formatTime, usePlayer } from '../store/player'
 import { addToRoom, roomTrack, useTogether } from '../store/together'
 
 type InRoom = Extract<TogetherState, { status: 'in-room' }>
@@ -66,51 +66,119 @@ export function TogetherScreen() {
   )
 }
 
+const THEME_LABEL: Record<RoomTheme, string> = {
+  MIXED: 'Variado',
+  REGGAETON: 'Reguetón',
+  POP: 'Pop',
+  LATIN: 'Latino',
+  LOFI: 'Lo-fi',
+  ROCK: 'Rock',
+  HIP_HOP: 'Hip hop',
+  RNB: 'R&B',
+  ELECTRONIC: 'Electrónica',
+  KPOP: 'K-pop',
+  JAZZ: 'Jazz',
+  CLASSICAL: 'Clásica',
+}
+
+/** Vestíbulo: crear una sala, unirse con código y, debajo, las salas públicas de ahora. */
 function Lobby({ error }: { error: string | null }) {
   const accounts = useAccounts((s) => s.accounts)
+  const current = usePlayer(currentTrack)
   const [name, setName] = useState(() => readName(linkedProfile(accounts).name))
   const [code, setCode] = useState('')
+  const [options, setOptions] = useState(false)
+  const [isPublic, setIsPublic] = useState(false)
+  const [theme, setTheme] = useState<RoomTheme>('MIXED')
+  const [rooms, setRooms] = useState<PublicRoom[] | null | undefined>(undefined)
+  const [filter, setFilter] = useState<RoomTheme | null>(null)
   const validName = name.trim().length > 0
   const validCode = /^[A-Z0-9]{4,12}$/.test(code)
 
+  // La lista se refresca cada 15 s mientras el vestíbulo está abierto.
+  useEffect(() => {
+    let alive = true
+    const load = () => {
+      void window.dezzy.together.rooms().then((list) => {
+        if (alive) setRooms(list)
+      })
+    }
+    load()
+    const id = setInterval(load, 15_000)
+    return () => {
+      alive = false
+      clearInterval(id)
+    }
+  }, [])
+
+  const create = () => {
+    saveName(name.trim())
+    void window.dezzy.together.create(name.trim(), isPublic, theme)
+  }
+  const join = (roomCode: string) => {
+    if (!validName) return
+    saveName(name.trim())
+    void window.dezzy.together.join(roomCode, name.trim())
+  }
+  const themes = [...new Set((rooms ?? []).map((r) => r.theme))]
+  const shown = (rooms ?? []).filter((r) => !filter || r.theme === filter)
+
   return (
-    <>
-      <p className="muted" style={{ marginBottom: 16 }}>
-        Escucha la misma música a la vez con quien quieras, en el móvil o en el ordenador. Una persona organiza la sesión y las demás se unen con el código.
-      </p>
+    <div className="jlobby">
       {error && (
         <div className="banner" role="alert">
           <Icon name="error" />
           <span>{error}</span>
         </div>
       )}
-      <label className="field" style={{ maxWidth: 420, marginBottom: 14 }}>
-        <Icon name="badge" size={20} />
-        <input value={name} maxLength={40} onChange={(e) => setName(e.target.value)} placeholder="Tu nombre en la sala" aria-label="Tu nombre en la sala" />
-      </label>
-      <div className="lobby">
-        <div className="lobbycard">
-          <Icon name="podcasts" />
-          <b>Organizar una sesión</b>
-          <span className="muted">Tú eliges la música y decides quién entra y quién puede poner canciones.</span>
-          <button
-            className="btn filled"
-            disabled={!validName}
-            onClick={() => {
-              saveName(name.trim())
-              void window.dezzy.together.create(name.trim())
-            }}
-            style={{ alignSelf: 'flex-start' }}
-          >
-            <Icon name="add" /> Crear sala
-          </button>
+      <div className="jhero">
+        <div className="jcreate">
+          <span className="ring" aria-hidden="true" />
+          <span className="ring small" aria-hidden="true" />
+          {current && (
+            <span className="jbadge">
+              <Icon name="bolt" size={16} /> Empieza con «{current.title}»
+            </span>
+          )}
+          <h2>Crea una sala y que tus amigos escuchen contigo</h2>
+          <label className="field jname">
+            <Icon name="badge" size={20} />
+            <input value={name} maxLength={40} onChange={(e) => setName(e.target.value)} placeholder="Tu nombre en la sala" aria-label="Tu nombre en la sala" />
+          </label>
+          {options && (
+            <div className="jopts">
+              <label>
+                <input type="checkbox" checked={isPublic} onChange={(e) => setIsPublic(e.target.checked)} />
+                Sala pública: sale en «Salas públicas» del móvil y del ordenador
+              </label>
+              <label>
+                Género
+                <select className="select" value={theme} onChange={(e) => setTheme(e.target.value as RoomTheme)}>
+                  {ROOM_THEMES.map((t) => (
+                    <option key={t} value={t}>
+                      {THEME_LABEL[t]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          )}
+          <div className="row-btns">
+            <button className="btn filled" disabled={!validName} onClick={create}>
+              <Icon name="add" /> Crear sala
+            </button>
+            <button className="btn outlined" aria-expanded={options} onClick={() => setOptions((o) => !o)}>
+              <Icon name="tune" /> Opciones
+            </button>
+            <span className="muted jhint">
+              {isPublic ? 'Pública' : 'Privada'} · {THEME_LABEL[theme]} · tú apruebas quién entra
+            </span>
+          </div>
         </div>
-        <div className="lobbycard">
-          <Icon name="group_add" />
-          <b>Unirse a la sesión</b>
-          <span className="muted">Escribe el código que te ha pasado el anfitrión.</span>
-          <label className="field">
-            <Icon name="key" size={20} />
+        <div className="jjoin">
+          <b>Unirse con un código</b>
+          <label className="field jcode">
+            <Icon name="tag" size={20} />
             <input
               className="code-in"
               value={code}
@@ -119,27 +187,69 @@ function Lobby({ error }: { error: string | null }) {
               placeholder="CÓDIGO"
               aria-label="Código de la sala"
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && validCode && validName) {
-                  saveName(name.trim())
-                  void window.dezzy.together.join(code, name.trim())
-                }
+                if (e.key === 'Enter' && validCode) join(code)
               }}
             />
           </label>
-          <button
-            className="btn tonal"
-            disabled={!validCode || !validName}
-            onClick={() => {
-              saveName(name.trim())
-              void window.dezzy.together.join(code, name.trim())
-            }}
-            style={{ alignSelf: 'flex-start' }}
-          >
-            <Icon name="login" /> Unirse
-          </button>
+          <div className="row-btns">
+            <button className="btn tonal" disabled={!validCode || !validName} onClick={() => join(code)}>
+              <Icon name="login" /> Entrar
+            </button>
+          </div>
+          <small className="muted">El código se ve en el móvil o el ordenador de quien invita.</small>
         </div>
       </div>
-    </>
+
+      <div className="jrooms-head">
+        <h2>Salas públicas ahora</h2>
+        {rooms !== undefined && (
+          <span className={`jserver ${rooms ? '' : 'off'}`}>
+            <Icon name={rooms ? 'wifi_tethering' : 'wifi_tethering_off'} size={16} />
+            {rooms ? 'Servidor en línea' : 'Servidor sin respuesta'}
+          </span>
+        )}
+        <span className="grow" />
+        {themes.length > 1 && (
+          <div className="row-btns">
+            <button className={`chip ${filter === null ? 'on' : ''}`} onClick={() => setFilter(null)}>
+              Todas
+            </button>
+            {themes.map((t) => (
+              <button key={t} className={`chip ${filter === t ? 'on' : ''}`} onClick={() => setFilter(filter === t ? null : t)}>
+                {THEME_LABEL[t]}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      {rooms === undefined && <p className="muted">Buscando salas…</p>}
+      {rooms && shown.length === 0 && <p className="muted">Ahora mismo no hay salas públicas. Crea una y márcala como pública en Opciones.</p>}
+      {shown.length > 0 && (
+        <div className="jrooms">
+          {shown.map((r) => (
+            <button
+              key={r.code}
+              className="jroom"
+              disabled={!validName}
+              title={validName ? `Entrar en la sala de ${r.hostName}` : 'Escribe tu nombre para entrar'}
+              onClick={() => join(r.code)}
+            >
+              <span className="jroom-art">
+                {r.thumbnail ? <img src={r.thumbnail} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <Icon name="groups" size={36} />}
+                <span className="jlive">
+                  <Icon name="radio_button_checked" size={14} filled /> {r.participants}
+                </span>
+              </span>
+              <span className="jroom-t">
+                <b>Sala de {r.hostName}</b>
+                <small>{r.trackTitle ? `${r.trackArtist ? `${r.trackArtist} · ` : ''}${r.trackTitle}` : 'Aún no suena nada'}</small>
+                <span className="jtheme">{THEME_LABEL[r.theme]}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -148,7 +258,6 @@ function Room({ s }: { s: InRoom }) {
   const position = usePlayer((p) => p.position)
   const current = usePlayer((p) => p.queue[p.index]?.videoId ?? null)
   const playTracks = usePlayer((p) => p.playTracks)
-  const [copied, setCopied] = useState(false)
   const host = room.users.find((u) => u.id === room.hostId)
   const track = room.track
   const synced = !!track && current === track.id
@@ -156,7 +265,7 @@ function Room({ s }: { s: InRoom }) {
   const roomPos = track ? (room.playing ? room.position + (Date.now() - room.at) : room.position) / 1000 : 0
   const pos = synced ? position : roomPos
   const duration = track ? track.duration / 1000 : 0
-  const canAdd = isHost || room.settings.allowGuestsToAddTracks
+  const canAdd = isHost || room.settings.allowGuestsToAddTracks || room.settings.djModeEnabled
   const canControl = isHost || room.settings.allowGuestsToControlPlayback
 
   return (
@@ -175,22 +284,14 @@ function Room({ s }: { s: InRoom }) {
               <Icon name="public" /> Pública
             </span>
           )}
-          <span className="grow" />
-          <span className="code" aria-label={`Código de la sala ${room.code}`}>{room.code}</span>
-          <button
-            className="iconbtn"
-            onClick={() => {
-              void navigator.clipboard.writeText(room.code).then(() => {
-                setCopied(true)
-                setTimeout(() => setCopied(false), 1500)
-              })
-            }}
-            aria-label="Copiar código"
-            title="Copiar código"
-          >
-            <Icon name={copied ? 'check' : 'content_copy'} />
-          </button>
+          {room.settings.djModeEnabled && (
+            <span className="badge">
+              <Icon name="album" /> Modo DJ
+            </span>
+          )}
         </div>
+
+        <RoomCode code={room.code} />
 
         {track ? (
           <div className="nowroom">
@@ -267,6 +368,8 @@ function Room({ s }: { s: InRoom }) {
             </div>
           ))
         )}
+
+        <Suggestions s={s} />
 
         {isHost && <Settings settings={room.settings} />}
       </div>
@@ -420,7 +523,99 @@ function AddSong({ isHost }: { isHost: boolean }) {
   )
 }
 
-const SETTINGS: { key: keyof RoomSettings; label: string }[] = [
+/** QR y código para entrar desde el móvil (o escribiéndolo en otro Dezzy). */
+function RoomCode({ code }: { code: string }) {
+  const [qr, setQr] = useState('')
+  const [copied, setCopied] = useState<'code' | 'link' | null>(null)
+  useEffect(() => {
+    let alive = true
+    void window.dezzy.together.qr(code).then((src) => alive && setQr(src))
+    return () => {
+      alive = false
+    }
+  }, [code])
+  const copy = (what: 'code' | 'link') => {
+    void navigator.clipboard.writeText(what === 'code' ? code : `dezzy://together?code=${code}`).then(() => {
+      setCopied(what)
+      setTimeout(() => setCopied(null), 1500)
+    })
+  }
+  return (
+    <section className="room-code" aria-label="Código de la sala">
+      <div className="room-qr">{qr ? <img src={qr} alt={`Código QR de la sala ${code}`} /> : <Icon name="qr_code_2" size={48} />}</div>
+      <div className="grow">
+        <small className="st-lab">Código de la sala</small>
+        <div className="code" aria-label={`Código ${code.split('').join(' ')}`}>
+          {code}
+        </div>
+        <p className="muted">Escanéalo con la cámara del móvil o escribe el código en Escuchar juntos.</p>
+        <div className="row-btns">
+          <button className="btn tonal" onClick={() => copy('code')}>
+            <Icon name={copied === 'code' ? 'check' : 'content_copy'} /> {copied === 'code' ? 'Copiado' : 'Copiar código'}
+          </button>
+          <button className="btn outlined" onClick={() => copy('link')}>
+            <Icon name={copied === 'link' ? 'check' : 'link'} /> {copied === 'link' ? 'Copiado' : 'Copiar enlace'}
+          </button>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+/** Propuestas de los invitados: se votan y el anfitrión decide (o entran solas con N votos). */
+function Suggestions({ s }: { s: InRoom }) {
+  const { isHost, me, room } = s
+  const list = [...s.suggestions].sort((a, b) => b.votes - a.votes)
+  if (!list.length && !room.settings.djModeEnabled) return null
+  const auto = room.settings.autoQueueVotes
+  const hint = auto > 0 ? `Entran solas en la cola con ${auto} ${auto === 1 ? 'voto' : 'votos'}` : isHost ? 'Tú decides cuáles suenan' : 'El anfitrión decide cuáles suenan'
+  return (
+    <section className="surface sugg" aria-label="Votaciones">
+      <div className="sugg-head">
+        <b>Votaciones</b>
+        <small className="muted">{hint}</small>
+      </div>
+      {list.length === 0 && <p className="muted">Aún no hay propuestas. {isHost ? 'Los invitados pueden proponer desde su móvil.' : 'Propón una canción con el buscador de arriba.'}</p>}
+      {list.map((x: RoomSuggestion) => {
+        const mine = x.voters.includes(me)
+        return (
+          <div className="q" key={x.id}>
+            <Thumb src={x.track.thumbnail} />
+            <div className="t">
+              <b>{x.track.title}</b>
+              <small>
+                {x.track.artist} · propuesta por {x.fromId === me ? 'ti' : x.fromName}
+              </small>
+            </div>
+            <button
+              className={`vote${mine ? ' on' : ''}`}
+              aria-pressed={mine}
+              onClick={() => window.dezzy.together.vote(x.id, !mine)}
+              aria-label={`${mine ? 'Quitar tu voto a' : 'Votar'} ${x.track.title}, ${x.votes} ${x.votes === 1 ? 'voto' : 'votos'}`}
+            >
+              <Icon name="thumb_up" filled={mine} size={18} /> {x.votes}
+            </button>
+            {isHost && (
+              <>
+                <button className="iconbtn" onClick={() => window.dezzy.together.decide(x.id, true)} aria-label={`Añadir ${x.track.title} a la cola`} title="A la cola">
+                  <Icon name="check" />
+                </button>
+                <button className="iconbtn" onClick={() => window.dezzy.together.decide(x.id, false)} aria-label={`Descartar ${x.track.title}`} title="Descartar">
+                  <Icon name="close" />
+                </button>
+              </>
+            )}
+          </div>
+        )
+      })}
+    </section>
+  )
+}
+
+type BoolSetting = Exclude<keyof RoomSettings, 'autoQueueVotes'>
+
+const SETTINGS: { key: BoolSetting; label: string }[] = [
+  { key: 'djModeEnabled', label: 'Modo DJ: sólo tú decides lo que suena; los demás proponen y votan' },
   { key: 'allowGuestsToAddTracks', label: 'Los invitados pueden añadir canciones' },
   { key: 'allowGuestsToControlPlayback', label: 'Los invitados pueden controlar la reproducción' },
   { key: 'requireHostApprovalToJoin', label: 'Aprobar a cada persona antes de que entre' },
@@ -438,6 +633,22 @@ function Settings({ settings }: { settings: RoomSettings }) {
             {s.label}
           </label>
         ))}
+        <label>
+          <span className="grow">Una propuesta entra sola en la cola con</span>
+          <select
+            className="select"
+            value={settings.autoQueueVotes}
+            onChange={(e) => window.dezzy.together.settings({ autoQueueVotes: Number(e.target.value) })}
+            aria-label="Votos para que una propuesta entre sola"
+          >
+            <option value={0}>Nunca, decido yo</option>
+            {[2, 3, 5, 10].map((n) => (
+              <option key={n} value={n}>
+                {n} votos
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
     </div>
   )

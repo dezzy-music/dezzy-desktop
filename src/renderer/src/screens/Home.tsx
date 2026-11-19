@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { hiRes } from '../lib/art'
 import type { HomeResult, MusicSection } from '@shared/music'
 import { Card } from '../components/Card'
 import { Icon } from '../components/Icon'
@@ -14,32 +15,30 @@ function greeting(date = new Date()): string {
   return 'Buenas noches'
 }
 
-function Hero({ section }: { section: MusicSection }) {
-  const [main, ...rest] = section.items
+/** Accesos rápidos de la primera sección del inicio, en dos filas como en YouTube Music. */
+function QuickPicks({ section }: { section: MusicSection }) {
   return (
-    <div className="hero">
-      <button className="hero-main" onClick={() => openItem(main)}>
-        {main.thumbnail && <img src={main.thumbnail} alt="" referrerPolicy="no-referrer" />}
-        <span className="hero-shade" />
-        <span className="hero-text">
-          <span className="tag">{section.title}</span>
-          <b>{main.title}</b>
-          <small>{main.subtitle}</small>
-        </span>
-      </button>
-      <div className="bento">
-        {rest.slice(0, 4).map((item) => (
-          <button key={item.id} className="bento-tile" title={item.title} onClick={() => openItem(item)}>
-            {item.thumbnail && <img src={item.thumbnail} alt="" loading="lazy" referrerPolicy="no-referrer" />}
-            <span className="hero-shade" />
-            <span className="bento-text">
+    <section className="shelf" aria-label={section.title}>
+      <div className="shelf-head">
+        {section.strapline && <small>{section.strapline}</small>}
+        <h2>{section.title}</h2>
+      </div>
+      <div className="quick">
+        {section.items.slice(0, 8).map((item) => (
+          <button key={item.id} className="quick-tile" title={item.title} onClick={() => openItem(item)}>
+            {item.thumbnail ? (
+              <img src={hiRes(item.thumbnail, 120)} alt="" loading="lazy" referrerPolicy="no-referrer" />
+            ) : (
+              <i />
+            )}
+            <span>
               <b>{item.title}</b>
               <small>{item.subtitle}</small>
             </span>
           </button>
         ))}
       </div>
-    </div>
+    </section>
   )
 }
 
@@ -48,35 +47,77 @@ export function HomeScreen() {
   const youtube = accounts.youtube
   const navigate = useUi((s) => s.navigate)
   const [home, setHome] = useState<HomeResult | null>(null)
+  const [filter, setFilter] = useState<string | null>(null)
+  // Los filtros se guardan aparte para que la fila no desaparezca mientras carga otro.
+  const [filters, setFilters] = useState<string[]>([])
+  const [reload, setReload] = useState(0)
+  const load = useCallback(() => setReload((n) => n + 1), [])
 
-  const load = useCallback(() => {
+  // Al vincular o desvincular el móvil los filtros cambian: se vuelve a «Todo».
+  useEffect(() => {
+    setFilter(null)
+  }, [youtube?.connectedAt])
+
+  useEffect(() => {
     setHome(null)
     let cancelled = false
-    void window.dezzy.music.home().then((result) => {
-      if (!cancelled) setHome(result)
+    void window.dezzy.music.home(filter).then((result) => {
+      if (cancelled) return
+      setHome(result)
+      if (result.ok && result.filters.length) setFilters(result.filters)
     })
     return () => {
       cancelled = true
     }
-  }, [])
-
-  // Se recarga al vincular o desvincular el móvil.
-  useEffect(load, [load, youtube?.connectedAt])
+  }, [filter, reload, youtube?.connectedAt])
 
   const firstName = linkedProfile(accounts).name?.split(' ')[0]
   const sections = home?.ok ? home.sections : []
-  const [heroSection, ...rows] = sections
+  const [quickSection, ...rows] = sections
+  const showQuick = !!quickSection && quickSection.items.length >= 4
 
   return (
     <>
-      <TopBar />
+      <TopBar>
+        {home?.ok && (
+          <span className="home-src" title="De dónde sale el inicio">
+            <i className={home.signedIn ? '' : 'anon'} />
+            {home.signedIn ? 'De tu cuenta' : 'Sin cuenta · general'}
+          </span>
+        )}
+      </TopBar>
       <div className="scroll">
-        <div className="hello">
+        <div className="hello hello-row">
           <h1>
             {greeting()}
             {firstName ? `, ${firstName}` : ''}
           </h1>
+          <span className="grow" />
+          <button className="chip" onClick={() => useUi.getState().openPage('timemachine')}>
+            <Icon name="history_toggle_off" /> Máquina del tiempo
+          </button>
+          <button className="chip" onClick={() => useUi.getState().openPage('stats')}>
+            <Icon name="insights" /> Estadísticas
+          </button>
         </div>
+
+        {filters.length > 0 && (
+          <div className="home-chips" role="toolbar" aria-label="Filtros de YouTube Music">
+            <button className={`chip ${filter === null ? 'on' : ''}`} aria-pressed={filter === null} onClick={() => setFilter(null)}>
+              Todo
+            </button>
+            {filters.map((name) => (
+              <button
+                key={name}
+                className={`chip ${filter === name ? 'on' : ''}`}
+                aria-pressed={filter === name}
+                onClick={() => setFilter(filter === name ? null : name)}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+        )}
 
         {!isLinked(accounts) && (
           <div className="banner">
@@ -109,9 +150,9 @@ export function HomeScreen() {
           </div>
         )}
 
-        {heroSection && heroSection.items.length >= 3 && <Hero section={heroSection} />}
+        {showQuick && <QuickPicks section={quickSection} />}
 
-        {(heroSection && heroSection.items.length < 3 ? sections : rows).map((section, i) => (
+        {(showQuick ? rows : sections).map((section, i) => (
           <section key={`${section.title}-${i}`} className="shelf" aria-label={section.title}>
             <div className="shelf-head">
               {section.strapline && <small>{section.strapline}</small>}
@@ -132,13 +173,10 @@ export function HomeScreen() {
 function HomeSkeleton() {
   return (
     <div aria-busy="true" aria-label="Cargando">
-      <div className="hero">
-        <span className="skeleton hero-main" />
-        <div className="bento">
-          {[0, 1, 2, 3].map((i) => (
-            <span key={i} className="skeleton bento-tile" />
-          ))}
-        </div>
+      <div className="quick">
+        {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+          <span key={i} className="skeleton quick-tile" />
+        ))}
       </div>
       <div className="cards">
         {[0, 1, 2, 3, 4, 5].map((i) => (

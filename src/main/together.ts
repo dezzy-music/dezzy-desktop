@@ -6,12 +6,15 @@
  * payload va en gzip. El servidor detecta el formato de cada cliente.
  */
 import { gunzipSync } from 'node:zlib'
+import QRCode from 'qrcode'
 import type { Track } from '@shared/music'
+import { ROOM_THEMES, type PublicRoom, type RoomTheme } from '@shared/sections'
 import type {
   RoomChat,
   RoomPlayback,
   RoomSettings,
   RoomSnapshot,
+  RoomSuggestion,
   RoomTrack,
   RoomUser,
   TogetherEvent,
@@ -83,7 +86,33 @@ function toSettings(raw: unknown): RoomSettings {
     allowGuestsToAddTracks: s.allowGuestsToAddTracks !== false,
     requireHostApprovalToJoin: s.requireHostApprovalToJoin === true,
     isPublic: s.isPublic === true,
+    djModeEnabled: s.djModeEnabled === true,
+    autoQueueVotes: Math.max(0, Math.min(20, Math.round(num(s.autoQueueVotes)))),
   }
+}
+
+function toSuggestion(raw: unknown): RoomSuggestion | null {
+  const s = raw as Json | null | undefined
+  const track = toTrack(s?.track_info)
+  if (!s || typeof s.suggestion_id !== 'string' || !track) return null
+  const voters = (Array.isArray(s.voters) ? s.voters : []).filter((v): v is string => typeof v === 'string').slice(0, 200)
+  return {
+    id: s.suggestion_id.slice(0, 80),
+    fromId: str(s.from_user_id, 80),
+    fromName: str(s.from_username, 80) || 'Invitado',
+    track,
+    votes: Math.max(num(s.votes), voters.length),
+    voters,
+  }
+}
+
+function toSuggestions(raw: unknown): RoomSuggestion[] {
+  return (Array.isArray(raw) ? raw : []).map(toSuggestion).filter((x): x is RoomSuggestion => x !== null).slice(0, 100)
+}
+
+function setSuggestions(next: (list: RoomSuggestion[]) => RoomSuggestion[]): void {
+  const s = inRoom()
+  if (s) setState({ ...s, suggestions: next(s.suggestions) })
 }
 
 function toRoom(raw: unknown): RoomSnapshot | null {
@@ -164,7 +193,15 @@ function enterRoom(me: string, token: string, roomRaw: unknown, code: string): v
     settings: toSettings(null),
   }
   const previous = inRoom()
-  setState({ status: 'in-room', me, isHost: room.hostId === me, room, chat: previous?.chat ?? [], pending: previous?.pending ?? [] })
+  setState({
+    status: 'in-room',
+    me,
+    isHost: room.hostId === me,
+    room,
+    chat: previous?.chat ?? [],
+    pending: previous?.pending ?? [],
+    suggestions: previous?.suggestions ?? [],
+  })
   if (room.track) emitPlayback({ action: 'sync', trackId: room.track.id, position: room.position, track: room.track, queue: room.queue })
 }
 
@@ -196,11 +233,18 @@ function onMessage(type: string, p: Json): void {
       if (session) enterRoom(session.me, session.token, p.state, str(p.room_code, 12) || session.code)
       break
     case 'sync_state': {
-      const room = toRoom(p.state ?? p)
-      if (room && inRoom()) {
-        updateRoom(() => room)
-        emitPlayback({ action: 'sync', trackId: room.track?.id ?? null, position: room.position, track: room.track, queue: room.queue })
-      }
+      // SYNC_STATE (resincronizar, pedir estado, cortacircuitos) no trae `room_code`:
+      // se aplica sobre la sala actual en vez de descartarlo.
+      if (!inRoom()) break
+      const raw = (p.state ?? p) as Json
+      const full = toRoom(raw)
+      const track = full ? full.track : toTrack(raw.current_track)
+      const queue = full ? full.queue : Array.isArray(raw.queue) ? raw.queue.map(toTrack).filter((t): t is RoomTrack => t !== null) : null
+      const position = num(raw.position)
+      updateRoom((room) =>
+        full ?? { ...room, track: track ?? room.track, playing: raw.is_playing === true, position, at: Date.now(), queue: queue ?? room.queue },
+      )
+      if (track) emitPlayback({ action: 'sync', trackId: track.id, position, track, queue })
       break
     }
     case 'user_joined':
@@ -237,6 +281,23 @@ function onMessage(type: string, p: Json): void {
     case 'sync_playback':
       applyPlayback(p)
       break
+    case 'suggestion_received': {
+      const item = toSuggestion({ ...p, votes: 0, voters: [] })
+      if (item) setSuggestions((list) => (list.some((x) => x.id === item.id) ? list : [...list, item]))
+      break
+    }
+    case 'suggestions_updated':
+      setSuggestions(() => toSuggestions(p.suggestions))
+      break
+    case 'room_dashboard':
+      if (Array.isArray(p.suggestions)) setSuggestions(() => toSuggestions(p.suggestions))
+      break
+    case 'suggestion_approved':
+    case 'suggestion_rejected': {
+      const id = str(p.suggestion_id, 80)
+      setSuggestions((list) => list.filter((x) => x.id !== id))
+      break
+    }
     case 'chat': {
       const s = inRoom()
       if (!s) break
@@ -333,15 +394,48 @@ function connect(onOpen: () => void): void {
   }
 }
 
+/** Salas públicas abiertas ahora (la misma lista que «Salas públicas» del móvil). null si el servidor no responde. */
+export async function publicRooms(): Promise<PublicRoom[] | null> {
+  try {
+    const res = await fetch('https://dezzyyyy-listen-together.hf.space/api/v1/public-rooms', { signal: AbortSignal.timeout(10_000) })
+    if (!res.ok) return null
+    const body = (await res.json()) as { rooms?: Record<string, unknown>[] }
+    const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 200) : null)
+    const rooms: PublicRoom[] = []
+    for (const r of body.rooms ?? []) {
+      const code = str(r.code)
+      const hostName = str(r.hostName) ?? 'Anfitrión'
+      if (!code || !ROOM_CODE_RE.test(code.toUpperCase()) || r.isPublic === false) continue
+      // Las salas de prueba del servidor no se enseñan (igual que en el móvil).
+      if (/test/i.test(hostName)) continue
+      const theme = (ROOM_THEMES as readonly string[]).includes(String(r.theme)) ? (r.theme as RoomTheme) : 'MIXED'
+      const thumb = str(r.currentTrackThumbnail)
+      rooms.push({
+        code: code.toUpperCase(),
+        hostName,
+        theme,
+        participants: typeof r.participantCount === 'number' ? Math.max(0, Math.floor(r.participantCount)) : 0,
+        trackTitle: str(r.currentTrackTitle),
+        trackArtist: str(r.currentTrackArtist),
+        thumbnail: thumb && /^https:\/\//.test(thumb) ? thumb : null,
+      })
+    }
+    return rooms.slice(0, 40)
+  } catch (error) {
+    console.error('[together:rooms]', error)
+    return null
+  }
+}
+
 // ── Acciones ───────────────────────────────────────────────────────────────────
 
-export function createRoom(name: string): TogetherState {
+export function createRoom(name: string, isPublic = false, theme: RoomTheme = 'MIXED'): TogetherState {
   username = name.trim().slice(0, 40) || 'Dezzy Desktop'
   wantOpen = true
   session = null
   retries = 0
   setState({ status: 'connecting' })
-  pendingFirst = () => send('create_room', { username, is_public: false, theme: 'MIXED' })
+  pendingFirst = () => send('create_room', { username, is_public: isPublic, theme })
   connect(pendingFirst)
   return state
 }
@@ -399,7 +493,7 @@ export function updateSettings(settings: Partial<RoomSettings>): void {
   const s = inRoom()
   if (!s?.isHost) return
   const next = { ...s.room.settings, ...settings }
-  send('update_room_settings', { settings: { ...next, djModeEnabled: false, theme: 'MIXED' } })
+  send('update_room_settings', { settings: { ...next, theme: 'MIXED' } })
   updateRoom((room) => ({ ...room, settings: next }))
 }
 
@@ -412,7 +506,8 @@ export function playback(action: string, data: { track?: Track | null; position?
   if (!s) return
   const guestCanControl = s.room.settings.allowGuestsToControlPlayback
   const isQueue = action.startsWith('queue_')
-  if (!s.isHost && !(isQueue && s.room.settings.allowGuestsToAddTracks) && !guestCanControl) return
+  const guestCanAdd = s.room.settings.allowGuestsToAddTracks || s.room.settings.djModeEnabled
+  if (!s.isHost && !(isQueue && guestCanAdd) && !guestCanControl) return
   const info = data.track ? trackInfo(data.track) : null
   if ((action === 'change_track' || action === 'queue_add') && !info) return
   if (!s.isHost && action === 'queue_add' && info) {
@@ -457,9 +552,57 @@ function applyLocal(action: string, p: Json): void {
   })
 }
 
+/** Informe periódico para el panel del anfitrión: qué canción y en qué segundo va este oyente. */
+export function listenerReport(r: { trackId: string; position: number; playing: boolean; buffering: boolean }): void {
+  if (!inRoom() || !r.trackId) return
+  send('listener_report', {
+    track_id: r.trackId.slice(0, 64),
+    position: Math.max(0, Math.round(r.position)),
+    is_playing: r.playing,
+    buffering: r.buffering,
+    network: '',
+  })
+}
+
 /** El invitado avisa de que ya tiene la canción cargada. */
 export function bufferReady(trackId: string): void {
   if (inRoom() && trackId) send('buffer_ready', { track_id: trackId.slice(0, 64) })
+}
+
+/** Votar (o quitar el voto) a una propuesta; la lista buena llega con `suggestions_updated`. */
+export function voteSuggestion(id: string, vote: boolean): void {
+  const s = inRoom()
+  if (!s || !id) return
+  send('vote_suggestion', { suggestion_id: id, vote })
+  setSuggestions((list) =>
+    list.map((x) => {
+      if (x.id !== id) return x
+      const has = x.voters.includes(s.me)
+      if (vote && !has) return { ...x, votes: x.votes + 1, voters: [...x.voters, s.me] }
+      if (!vote && has) return { ...x, votes: Math.max(0, x.votes - 1), voters: x.voters.filter((v) => v !== s.me) }
+      return x
+    }),
+  )
+}
+
+/** Anfitrión: la propuesta entra en la cola o se descarta. */
+export function decideSuggestion(id: string, ok: boolean): void {
+  if (!inRoom()?.isHost || !id) return
+  send(ok ? 'approve_suggestion' : 'reject_suggestion', { suggestion_id: id })
+  setSuggestions((list) => list.filter((x) => x.id !== id))
+}
+
+/** El mismo enlace que comparte el móvil: lo abre la cámara y entra en la sala. */
+export async function roomQr(code: string): Promise<string> {
+  const clean = code.toUpperCase().replace(/[^A-Z0-9]/g, '')
+  if (!ROOM_CODE_RE.test(clean)) return ''
+  const svg = await QRCode.toString(`dezzy://together?code=${clean}`, {
+    type: 'svg',
+    margin: 1,
+    errorCorrectionLevel: 'M',
+    color: { dark: '#000000', light: '#ffffff' },
+  })
+  return `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`
 }
 
 export function requestSync(): void {

@@ -1,15 +1,32 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type WheelEvent as ReactWheelEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type WheelEvent as ReactWheelEvent } from 'react'
+import { hiRes } from '../lib/art'
 import type { LyricLine, LyricsResult, Track } from '@shared/music'
+import { openMini } from '../lib/miniBridge'
 import { openArtistByName } from '../lib/open'
 import { dominantColor } from '../lib/palette'
+import { useLikes, useLiked } from '../store/likes'
 import { audioTime, currentTrack, formatTime, usePlayer } from '../store/player'
 import { useSettings } from '../store/settings'
 import { useUi } from '../store/ui'
 import { Icon } from './Icon'
 import { trackMenu, useMenu } from './Menu'
+import { ShareSheet, type ShareKind } from './ShareSheet'
+import { VideoPane } from './VideoPane'
+import { Visualizer } from './Visualizer'
 
 const SCALE_KEY = 'dezzy.lyrics.scale'
-const SOON = 'Pronto'
+
+/** Idiomas de la traducción de la letra. */
+const LANGS: [string, string][] = [
+  ['es', 'Español'],
+  ['en', 'Inglés'],
+  ['pt', 'Portugués'],
+  ['fr', 'Francés'],
+  ['it', 'Italiano'],
+  ['de', 'Alemán'],
+  ['ja', 'Japonés'],
+  ['ko', 'Coreano'],
+]
 
 function readScale(): number {
   try {
@@ -28,7 +45,13 @@ export function NowPlaying() {
   const disableBlur = useSettings((s) => s.disableBlur)
   const [showLyrics, setShowLyrics] = useState(true)
   const [tint, setTint] = useState<string | null>(null)
+  const [mode, setMode] = useState<'song' | 'video'>('song')
+  const [share, setShare] = useState<ShareKind | null>(null)
+  const [viz, setViz] = useState(false)
+  const [lines, setLines] = useState<LyricLine[] | null>(null)
+  const liked = useLiked(track)
   const menu = useMenu()
+  const overlay = share !== null || viz
 
   useEffect(() => {
     if (!track?.thumbnail) {
@@ -42,25 +65,23 @@ export function NowPlaying() {
     }
   }, [track?.thumbnail])
 
-  // Atajos de Reproduciendo: Espacio, ← →, L y Esc.
+  // Atajos propios de Reproduciendo: L, V, Z y Esc. Espacio, flechas, M… son los de Ajustes › Atajos.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement
       const typing = el.tagName === 'INPUT' && (el as HTMLInputElement).type !== 'range'
-      if (typing || e.ctrlKey || e.metaKey || e.altKey) return
-      const s = usePlayer.getState()
+      if (typing || e.ctrlKey || e.metaKey || e.altKey || overlay) return
       if (e.key === 'Escape') close()
-      else if (e.key === ' ' && el.tagName !== 'BUTTON') {
+      else if (e.key.toLowerCase() === 'l') setShowLyrics((v) => !v)
+      else if (e.key.toLowerCase() === 'v') setMode((m) => (m === 'song' ? 'video' : 'song'))
+      else if (e.key === 'F11' || e.key.toLowerCase() === 'z') {
         e.preventDefault()
-        s.toggle()
-      } else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && el.tagName !== 'INPUT') {
-        e.preventDefault()
-        s.seek(audioTime() + (e.key === 'ArrowLeft' ? -10 : 10))
-      } else if (e.key.toLowerCase() === 'l') setShowLyrics((v) => !v)
+        setViz(true)
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [overlay])
 
   useEffect(() => {
     if (!track) close()
@@ -71,6 +92,8 @@ export function NowPlaying() {
   const loading = p.status === 'loading'
   const duration = p.duration || track.duration || 0
   const style = { '--tint': tint ?? '#3a2a2b' } as CSSProperties
+  // Modo canción: carátula, degradado y letra. Modo video: el videoclip. El Canvas sólo se ve
+  // en el panel derecho con el reproductor cerrado (NowPanel).
 
   return (
     <div className="np" role="dialog" aria-label="Reproduciendo" style={style}>
@@ -78,7 +101,7 @@ export function NowPlaying() {
         {disableBlur || !track.thumbnail ? (
           <div className="dz-flat" />
         ) : (
-          <img className="dz-blur" src={track.thumbnail} alt="" referrerPolicy="no-referrer" />
+          <img className="dz-blur" src={hiRes(track.thumbnail, 226)} alt="" referrerPolicy="no-referrer" />
         )}
         <div className="dz-vig" />
 
@@ -87,37 +110,41 @@ export function NowPlaying() {
             <Icon name="keyboard_arrow_down" />
           </button>
           <div className="mid">
-            <button className="dzib" aria-label="Compartir" title={SOON} disabled>
+            <button className="dzib" aria-label="Compartir" title="Compartir" onClick={() => setShare('song')}>
               <Icon name="share" />
             </button>
             <span className="svpill" role="group" aria-label="Canción o video">
-              <button className="on" aria-pressed="true">
+              <button className={mode === 'song' ? 'on' : undefined} aria-pressed={mode === 'song'} onClick={() => setMode('song')}>
                 <Icon name="music_note" size={18} />
                 Canción
               </button>
-              <button disabled title={SOON}>
+              <button className={mode === 'video' ? 'on' : undefined} aria-pressed={mode === 'video'} title="Videoclip (V)" onClick={() => setMode('video')}>
                 <Icon name="smart_display" size={18} />
                 Video
               </button>
             </span>
-            <button className="dzib" aria-label="Visualizador" title={SOON} disabled>
+            <button className="dzib" aria-label="Visualizador" title="Visualizador (Z o F11)" onClick={() => setViz(true)}>
               <Icon name="auto_awesome" />
             </button>
           </div>
-          <button className="dzib" aria-label="Mini reproductor" title={SOON} disabled>
+          <button className="dzib" aria-label="Mini reproductor" title="Mini reproductor (M)" onClick={openMini}>
             <Icon name="open_in_new" />
           </button>
         </div>
 
-        <div className={`dzmain${showLyrics ? '' : ' solo'}`}>
+        <div className={`dzmain${showLyrics ? '' : ' solo'}${mode === 'video' ? ' video' : ''}`}>
           <div className="dzleft">
-            <div className={`artcard${playing ? ' breathing' : ''}`}>
-              {track.thumbnail ? (
-                <img src={track.thumbnail} alt="" referrerPolicy="no-referrer" />
-              ) : (
-                <Icon name="music_note" size={96} />
-              )}
-            </div>
+            {mode === 'video' ? (
+              <VideoPane track={track} />
+            ) : (
+              <div className="artcard">
+                {track.thumbnail ? (
+                  <img src={hiRes(track.thumbnail, 1080)} alt="" referrerPolicy="no-referrer" />
+                ) : (
+                  <Icon name="music_note" size={96} />
+                )}
+              </div>
+            )}
             <div className="dzti">
               <div className="t">
                 <b title={track.title}>{track.title}</b>
@@ -128,8 +155,13 @@ export function NowPlaying() {
               <button className="dzround" aria-label="Más opciones" onClick={(e) => menu.open(e, trackMenu(track))}>
                 <Icon name="more_horiz" />
               </button>
-              <button className="dzround" aria-label="Me gusta" title={SOON} disabled>
-                <Icon name="favorite" />
+              <button
+                className={`dzround${liked ? ' liked' : ''}`}
+                aria-label={liked ? 'Quitar me gusta' : 'Me gusta'}
+                aria-pressed={liked}
+                onClick={() => useLikes.getState().toggle(track)}
+              >
+                <Icon name="favorite" filled={liked} />
               </button>
             </div>
             <Seek position={p.position} duration={duration} onSeek={p.seek} disabled={!duration} />
@@ -197,9 +229,11 @@ export function NowPlaying() {
               </button>
             </div>
           </div>
-          {showLyrics && <Lyrics track={track} />}
+          {showLyrics && <Lyrics track={track} onLines={setLines} onShare={() => setShare('lyrics')} />}
         </div>
       </div>
+      {share && <ShareSheet track={track} tint={tint ?? '#3a2a2b'} lines={lines} initial={share} onClose={() => setShare(null)} />}
+      {viz && <Visualizer track={track} tint={tint ?? '#3a2a2b'} onClose={() => setViz(false)} />}
       {menu.node}
     </div>
   )
@@ -356,7 +390,12 @@ function activeLine(lines: LyricLine[], t: number): number {
   return ans
 }
 
-function Lyrics({ track }: { track: Track }) {
+function Lyrics({ track, onLines, onShare }: { track: Track; onLines(lines: LyricLine[] | null): void; onShare(): void }) {
+  const lang = useSettings((s) => s.translateLang)
+  const setSetting = useSettings((s) => s.set)
+  const [langOpen, setLangOpen] = useState(false)
+  const [translated, setTranslated] = useState<{ key: string; lines: string[] } | 'loading' | 'error' | null>(null)
+  const langRef = useRef<HTMLSpanElement>(null)
   const align = useSettings((s) => s.lyricsAlign)
   const anim = useSettings((s) => s.lyricsAnim)
   const position = usePlayer((s) => s.position)
@@ -385,6 +424,38 @@ function Lyrics({ track }: { track: Track }) {
   const synced = result?.synced ?? null
   const plainLines = useMemo(() => (result && !synced ? (result.plain ?? '').split(/\r?\n/) : []), [result, synced])
   const active = synced ? activeLine(synced, position + 0.2) : -1
+
+  useEffect(() => onLines(synced), [synced, onLines])
+
+  useEffect(() => {
+    if (!langOpen) return
+    const onDown = (e: MouseEvent) => !langRef.current?.contains(e.target as Node) && setLangOpen(false)
+    window.addEventListener('mousedown', onDown)
+    return () => window.removeEventListener('mousedown', onDown)
+  }, [langOpen])
+
+  // Traducción: una petición por canción e idioma; va debajo de cada línea.
+  const sourceLines = useMemo(() => (synced ? synced.map((l) => l.text) : plainLines), [synced, plainLines])
+  const trKey = `${key}|${lang}`
+  useEffect(() => {
+    if (!lang || !sourceLines.length) {
+      setTranslated(null)
+      return
+    }
+    let alive = true
+    setTranslated('loading')
+    void window.dezzy.music
+      .translate(sourceLines, lang)
+      .catch(() => null)
+      .then((out) => alive && setTranslated(out ? { key: trKey, lines: out } : 'error'))
+    return () => {
+      alive = false
+    }
+  }, [trKey, sourceLines, lang])
+  const tr = translated && typeof translated === 'object' && translated.key === trKey ? translated.lines : null
+  const langName = LANGS.find(([c]) => c === lang)?.[1]
+  const trLine = (i: number, text: string): ReactNode =>
+    tr?.[i] && tr[i].toLowerCase() !== text.toLowerCase() ? <small className="ly-tr">{tr[i]}</small> : null
 
   // La línea activa se centra, salvo si el usuario acaba de hacer scroll (3 s).
   useEffect(() => {
@@ -416,11 +487,39 @@ function Lyrics({ track }: { track: Track }) {
           <Icon name="graphic_eq" size={16} />
           {synced ? 'Sincronizada' : 'Sin sincronizar'}
         </span>
-        <button className="chip" disabled title={SOON}>
-          <Icon name="translate" size={16} />
-          Traducir
-        </button>
-        <button className="chip" disabled title={SOON}>
+        <span className="dzsplit-wrap" ref={langRef}>
+          <button
+            className={`chip${lang ? ' on' : ''}`}
+            aria-haspopup="menu"
+            aria-expanded={langOpen}
+            disabled={!result}
+            onClick={() => setLangOpen(!langOpen)}
+          >
+            <Icon name="translate" size={16} />
+            {translated === 'loading' ? 'Traduciendo…' : translated === 'error' ? 'No se pudo traducir' : (langName ?? 'Traducir')}
+          </button>
+          {langOpen && (
+            <div className="dzpop list lang" role="menu" aria-label="Traducir a">
+              {LANGS.map(([code, name]) => (
+                <button
+                  key={code}
+                  role="menuitemradio"
+                  aria-checked={lang === code}
+                  className={lang === code ? 'on' : undefined}
+                  onClick={() => (setSetting('translateLang', code), setLangOpen(false))}
+                >
+                  {name}
+                </button>
+              ))}
+              {lang && (
+                <button role="menuitem" className="danger" onClick={() => (setSetting('translateLang', ''), setLangOpen(false))}>
+                  Quitar traducción
+                </button>
+              )}
+            </div>
+          )}
+        </span>
+        <button className="chip" disabled={!synced} title={synced ? undefined : 'Hace falta letra sincronizada'} onClick={onShare}>
           <Icon name="ios_share" size={16} />
           Compartir letra
         </button>
@@ -434,16 +533,18 @@ function Lyrics({ track }: { track: Track }) {
             const cls = i === active ? 'now' : i < active ? 'past' : Math.abs(i - active) === 1 ? 'near' : ''
             const end = synced[i + 1]?.time ?? line.time + 6
             return i === active && line.text ? (
-              <ActiveLine key={i} index={i} line={line} end={end} onClick={() => seek(line.time)} />
+              <ActiveLine key={i} index={i} line={line} end={end} translation={trLine(i, line.text)} onClick={() => seek(line.time)} />
             ) : (
               <p key={i} data-i={i} className={`ly ${cls}${line.text ? '' : ' gap'}`} onClick={() => seek(line.time)}>
                 {line.text || '♪'}
+                {line.text ? trLine(i, line.text) : null}
               </p>
             )
           })}
         {plainLines.map((text, i) => (
           <p key={i} className="ly plain">
             {text || ' '}
+            {text ? trLine(i, text) : null}
           </p>
         ))}
         {result && <small className="ly-src">Letra: {result.source}</small>}
@@ -456,7 +557,19 @@ function Lyrics({ track }: { track: Track }) {
  * Línea que suena, iluminada palabra a palabra. LRCLIB da tiempos por línea, así que el avance
  * de cada palabra se reparte por su longitud dentro de la duración de la línea.
  */
-function ActiveLine({ index, line, end, onClick }: { index: number; line: LyricLine; end: number; onClick(): void }) {
+function ActiveLine({
+  index,
+  line,
+  end,
+  translation,
+  onClick,
+}: {
+  index: number
+  line: LyricLine
+  end: number
+  translation?: ReactNode
+  onClick(): void
+}) {
   const ref = useRef<HTMLParagraphElement>(null)
   const words = useMemo(() => line.text.split(/\s+/), [line.text])
   const spans = useMemo(() => {
@@ -494,6 +607,7 @@ function ActiveLine({ index, line, end, onClick }: { index: number; line: LyricL
           {i < words.length - 1 ? ' ' : ''}
         </span>
       ))}
+      {translation}
     </p>
   )
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { COUNTRIES, COUNTRY_CODES, GLOBAL, countryName, type ChartEntry, type ChartResult } from '@shared/sections'
+import { COUNTRIES, COUNTRY_CODES, GLOBAL, countryName, type ChartEntry, type ChartGenre, type ChartResult } from '@shared/sections'
 import { Icon } from './Icon'
 import { Flag } from './Section'
 
@@ -30,6 +30,33 @@ export function useChart(code: string | null): { chart: ChartResult | null; relo
       cancelled = true
     }
   }, [code, nonce])
+  return { chart, reload: () => setNonce((n) => n + 1) }
+}
+
+/** Top de un país en un género ('all' = el top general). Misma caché de memoria. */
+const genreMemory = new Map<string, ChartResult>()
+export function useTopChart(code: string | null, genre: ChartGenre): { chart: ChartResult | null; reload(): void } {
+  const key = code ? `${code}|${genre}` : null
+  const read = (): ChartResult | null => (code ? ((genre === 'all' ? memory.get(code) : genreMemory.get(`${code}|${genre}`)) ?? null) : null)
+  const [chart, setChart] = useState<ChartResult | null>(read)
+  const [nonce, setNonce] = useState(0)
+  useEffect(() => {
+    if (!code || !key) return
+    let cancelled = false
+    const cached = read()
+    setChart(cached)
+    if (cached?.ok && nonce === 0) return
+    const req = genre === 'all' ? window.dezzy.charts.country(code, nonce > 0) : window.dezzy.charts.genre(code, genre, nonce > 0)
+    void req.then((r) => {
+      if (cancelled) return
+      if (r.ok) (genre === 'all' ? memory.set(code, r) : genreMemory.set(key, r))
+      setChart(r)
+    })
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, nonce])
   return { chart, reload: () => setNonce((n) => n + 1) }
 }
 

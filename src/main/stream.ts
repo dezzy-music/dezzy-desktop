@@ -13,6 +13,7 @@ import type { Types } from 'youtubei.js'
 type InnerTubeClient = Types.InnerTubeClient
 import { MEDIA_SCHEME, VIDEO_ID_RE, type AudioQuality, type StreamInfo } from '@shared/music'
 import { evalInSandbox, mintPoToken, resetPoToken } from './potoken'
+import { backgroundResponse } from './appearance'
 
 /** Orden de clientes: el primero es el que funciona hoy; los demás, por si YouTube cambia. */
 const CLIENTS: InnerTubeClient[] = ['TV_SIMPLY', 'YTMUSIC', 'MWEB', 'IOS']
@@ -75,6 +76,47 @@ function expiryOf(url: string): number {
   return Number.isFinite(expire) && expire > 0 ? expire * 1000 - 5 * 60 * 1000 : fallback
 }
 
+/**
+ * Cliente + PoToken que ya sirvieron más allá del primer MB hace poco. Mientras dure la
+ * confianza no se repite la sonda (un viaje de ida y vuelta menos por canción); si aun así
+ * YouTube devolviera 403, el protocolo vuelve a resolver con sonda.
+ */
+const PROBE_TRUST_MS = 15 * 60 * 1000
+const probeTrust = new Map<string, number>()
+let lastWinner: InnerTubeClient | null = null
+
+function trusted(client: InnerTubeClient, pot: string): boolean {
+  return (probeTrust.get(`${client}|${pot}`) ?? 0) > Date.now()
+}
+
+function trust(client: InnerTubeClient, pot: string): void {
+  probeTrust.set(`${client}|${pot}`, Date.now() + PROBE_TRUST_MS)
+}
+
+/** Clientes en orden: el que ganó la última vez primero. */
+function orderedClients(): InnerTubeClient[] {
+  return lastWinner ? [lastWinner, ...CLIENTS.filter((c) => c !== lastWinner)] : [...CLIENTS]
+}
+
+/** El primero que resuelve gana; el resto se ignora (no se espera a los lentos). */
+async function firstResolved<T>(attempts: Promise<T | null>[]): Promise<T | null> {
+  if (attempts.length === 0) return null
+  return new Promise<T | null>((resolve) => {
+    let left = attempts.length
+    for (const attempt of attempts) {
+      attempt
+        .then((value) => {
+          if (value) resolve(value)
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          left -= 1
+          if (left === 0) resolve(null)
+        })
+    }
+  })
+}
+
 /** Comprueba que la URL sirve más allá del primer MB (lo que YouTube corta sin PoToken). */
 async function probe(url: string, length: number): Promise<boolean> {
   const start = length > PROBE_OFFSET + 1 ? PROBE_OFFSET : 0
@@ -94,15 +136,20 @@ async function tryClient(yt: Innertube, videoId: string, client: InnerTubeClient
     .filter((f) => f.has_audio && !f.has_video)
     // Chromium reproduce Opus/WebM y AAC/MP4; por defecto, el de más bitrate.
     .sort((a, b) => b.bitrate - a.bitrate)
-  // «Baja» ahorra datos con el más ligero; «Alta» se queda por debajo de 200 kbps.
+  // «Baja» ahorra datos con el más ligero; «Alta» se queda por debajo de 200 kbps de media
+  // (el pico de bitrate del mejor Opus pasa de 200 y hacía caer a un formato mucho peor).
+  const avg = (f: (typeof audio)[number]) => f.average_bitrate ?? f.bitrate
   const format =
-    quality === 'low' ? audio[audio.length - 1] : quality === 'high' ? (audio.find((f) => f.bitrate <= 200_000) ?? audio[0]) : audio[0]
+    quality === 'low' ? audio[audio.length - 1] : quality === 'high' ? (audio.find((f) => avg(f) <= 200_000) ?? audio[0]) : audio[0]
   if (!format) return null
   let url = format.url && client === 'IOS' ? format.url : await format.decipher(yt.session.player)
   if (!url) return null
   if (!/[?&]pot=/.test(url)) url += `&pot=${encodeURIComponent(pot)}`
   const length = format.content_length ?? 0
-  if (!(await probe(url, length))) return null
+  if (!trusted(client, pot)) {
+    if (!(await probe(url, length))) return null
+    trust(client, pot)
+  }
   const codec = /codecs="?([a-z0-9]+)/i.exec(format.mime_type)?.[1] ?? format.mime_type.split('/')[1] ?? ''
   return {
     url,
@@ -120,16 +167,26 @@ async function resolveFresh(videoId: string, retried = false): Promise<Resolved>
   const visitor = yt.session.context.client.visitorData ?? ''
   const pot = await mintPoToken(visitor)
   const errors: string[] = []
-  for (const client of CLIENTS) {
+  const attempt = async (client: InnerTubeClient): Promise<Resolved | null> => {
     try {
       const resolved = await tryClient(yt, videoId, client, pot)
-      if (resolved) return resolved
+      if (resolved) {
+        lastWinner = client
+        return resolved
+      }
       errors.push(`${client}: sin audio válido`)
     } catch (error) {
       errors.push(`${client}: ${error instanceof Error ? error.message : String(error)}`)
     }
+    return null
   }
+  // El que funcionó la última vez va solo (casi siempre basta); si falla, los demás a la
+  // vez en lugar de uno detrás de otro.
+  const [first, ...rest] = orderedClients()
+  const resolved = (await attempt(first)) ?? (await firstResolved(rest.map(attempt)))
+  if (resolved) return resolved
   if (!retried) {
+    probeTrust.clear()
     // Token o sesión caducados: se rehacen una vez.
     resetPoToken()
     session = null
@@ -142,6 +199,10 @@ export async function resolveStream(videoId: string, force = false): Promise<Res
   if (!VIDEO_ID_RE.test(videoId)) throw new Error('videoId no válido')
   const cached = cache.get(videoId)
   if (!force && cached && Date.now() < cached.expiresAt) return cached
+  if (force) {
+    cache.delete(videoId)
+    probeTrust.clear()
+  }
   let pending = inFlight.get(videoId)
   if (!pending) {
     pending = resolveFresh(videoId)
@@ -153,6 +214,113 @@ export async function resolveStream(videoId: string, force = false): Promise<Res
     inFlight.set(videoId, pending)
   }
   return pending
+}
+
+interface ResolvedVideo {
+  url: string
+  mime: string
+  expiresAt: number
+}
+const videoCache = new Map<string, ResolvedVideo>()
+
+const videoInFlight = new Map<string, Promise<ResolvedVideo>>()
+
+async function tryVideoClient(
+  yt: Innertube,
+  videoId: string,
+  maxHeight: number,
+  client: InnerTubeClient,
+  pot: string,
+): Promise<ResolvedVideo | null> {
+  const info = await yt.getBasicInfo(videoId, { client, po_token: pot })
+  const formats = (info.streaming_data?.adaptive_formats ?? [])
+    .filter((f) => f.has_video && !f.has_audio && (f.height ?? 0) <= maxHeight && /avc1|vp9|vp09/.test(f.mime_type))
+    // Más alto primero; a igual altura, H.264 (decodificación por hardware casi siempre).
+    .sort((a, b) => (b.height ?? 0) - (a.height ?? 0) || Number(/avc1/.test(b.mime_type)) - Number(/avc1/.test(a.mime_type)))
+  const format = formats[0]
+  if (!format) return null
+  let url = format.url && client === 'IOS' ? format.url : await format.decipher(yt.session.player)
+  if (!url) return null
+  if (!/[?&]pot=/.test(url)) url += `&pot=${encodeURIComponent(pot)}`
+  if (!trusted(client, pot)) {
+    if (!(await probe(url, format.content_length ?? 0))) return null
+    trust(client, pot)
+  }
+  return { url, mime: format.mime_type.split(';')[0] || 'video/mp4', expiresAt: expiryOf(url) }
+}
+
+async function resolveVideoFresh(videoId: string, maxHeight: number, retried = false): Promise<ResolvedVideo> {
+  const yt = await streamingSession()
+  const pot = await mintPoToken(yt.session.context.client.visitorData ?? '')
+  const attempt = (client: InnerTubeClient): Promise<ResolvedVideo | null> =>
+    tryVideoClient(yt, videoId, maxHeight, client, pot).catch(() => null)
+  const [first, ...rest] = orderedClients()
+  const resolved = (await attempt(first)) ?? (await firstResolved(rest.map(attempt)))
+  if (resolved) return resolved
+  if (!retried) {
+    probeTrust.clear()
+    resetPoToken()
+    session = null
+    return resolveVideoFresh(videoId, maxHeight, true)
+  }
+  throw new Error('Sin vídeo disponible')
+}
+
+/**
+ * Pista de vídeo sin audio del videoclip (el audio sigue siendo el de la canción, así la
+ * calidad, el fundido y la normalización no cambian). Se elige la mayor altura ≤ maxHeight.
+ * El reproductor pide varios rangos casi a la vez al empezar: todos comparten una resolución.
+ */
+async function resolveVideo(videoId: string, maxHeight: number): Promise<ResolvedVideo> {
+  const key = `${videoId}@${maxHeight}`
+  const cached = videoCache.get(key)
+  if (cached && Date.now() < cached.expiresAt) return cached
+  let pending = videoInFlight.get(key)
+  if (!pending) {
+    pending = resolveVideoFresh(videoId, maxHeight)
+      .then((r) => {
+        videoCache.set(key, r)
+        return r
+      })
+      .finally(() => videoInFlight.delete(key))
+    videoInFlight.set(key, pending)
+  }
+  return pending
+}
+
+async function serveVideo(videoId: string, maxHeight: number, range: string): Promise<Response> {
+  let resolved = await resolveVideo(videoId, maxHeight)
+  let upstream = await net.fetch(resolved.url, { headers: { Range: range } })
+  if (upstream.status === 403 || upstream.status === 410) {
+    await upstream.body?.cancel()
+    videoCache.delete(`${videoId}@${maxHeight}`)
+    resolved = await resolveVideo(videoId, maxHeight)
+    upstream = await net.fetch(resolved.url, { headers: { Range: range } })
+  }
+  const headers = new Headers()
+  for (const name of ['content-length', 'content-range']) {
+    const value = upstream.headers.get(name)
+    if (value) headers.set(name, value)
+  }
+  headers.set('content-type', resolved.mime)
+  headers.set('accept-ranges', 'bytes')
+  headers.set('access-control-allow-origin', '*')
+  return new Response(upstream.body, { status: upstream.status, headers })
+}
+
+/**
+ * Prepara la sesión de streaming (reproductor de YouTube para descifrar) y el PoToken de
+ * BotGuard en segundo plano al abrir la app: la primera canción ya no paga esos segundos.
+ */
+export function warmUpStreaming(): void {
+  streamingSession()
+    .then((yt) => mintPoToken(yt.session.context.client.visitorData ?? ''))
+    .catch(() => undefined)
+}
+
+/** Pre-resuelve el videoclip (cuando el modo vídeo está activo) antes de que se pida. */
+export function prefetchVideo(videoId: string, maxHeight = 720): void {
+  if (VIDEO_ID_RE.test(videoId)) resolveVideo(videoId, maxHeight).catch(() => undefined)
 }
 
 /** Pre-resuelve la siguiente canción para que empiece sin espera. */
@@ -183,8 +351,19 @@ export function setLocalSource(source: LocalSource): void {
 /** Sirve el audio con soporte de rangos (para poder saltar a cualquier punto). */
 export function handleMediaScheme(): void {
   protocol.handle(MEDIA_SCHEME, async (request) => {
-    const { host, pathname } = new URL(request.url)
+    const { host, pathname, searchParams } = new URL(request.url)
     const videoId = pathname.replace(/^\//, '')
+    if (host === 'bg') return backgroundResponse(videoId, request.headers.get('Range'))
+    if (host === 'video' && VIDEO_ID_RE.test(videoId)) {
+      const h = Number(searchParams.get('h'))
+      const maxHeight = [360, 480, 720, 1080].includes(h) ? h : 720
+      try {
+        return await serveVideo(videoId, maxHeight, request.headers.get('Range') ?? 'bytes=0-')
+      } catch (error) {
+        console.error('[dezzy-media] vídeo', videoId, error)
+        return new Response(null, { status: 502 })
+      }
+    }
     if (host !== 'track' || !VIDEO_ID_RE.test(videoId)) return new Response(null, { status: 404 })
     const local = localSource?.(videoId, request.headers.get('Range'))
     if (local) {

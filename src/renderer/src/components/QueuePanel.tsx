@@ -146,8 +146,12 @@ export function QueuePanel() {
       </div>
 
       <footer className="queue-foot">
-        <button className="btn outlined" disabled title="Pronto: hace falta poder crear playlists desde el escritorio">
-          Guardar como playlist
+        <button
+          className="btn outlined"
+          disabled={!queue.length}
+          onClick={() => useUi.getState().openPlaylistDialog(queue, `Con las ${queue.length === 1 ? 'canción' : `${queue.length} canciones`} de la cola`)}
+        >
+          <Icon name="playlist_add" /> Guardar como playlist
         </button>
         <button className="btn text" disabled={queue.length <= 1} onClick={() => p.clearQueue()}>
           Vaciar

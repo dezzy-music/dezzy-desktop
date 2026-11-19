@@ -69,6 +69,21 @@ export function flagUrl(code: string): string | null {
 
 // ── Charts ─────────────────────────────────────────────────────────────────────
 
+/** Géneros del Mapa musical. «all» es el top general del país. */
+export type ChartGenre = 'all' | 'pop' | 'latino' | 'regional' | 'rock' | 'hiphop' | 'electronica' | 'kpop' | 'alternativa'
+export const CHART_GENRES: [ChartGenre, string][] = [
+  ['all', 'General'],
+  ['pop', 'Pop'],
+  ['latino', 'Latino'],
+  ['regional', 'Regional mexicano'],
+  ['rock', 'Rock'],
+  ['hiphop', 'Hip-Hop'],
+  ['electronica', 'Electrónica'],
+  ['kpop', 'K-pop'],
+  ['alternativa', 'Alternativa'],
+]
+export const isChartGenre = (g: unknown): g is ChartGenre => CHART_GENRES.some(([k]) => k === g)
+
 export interface ChartEntry {
   track: Track
   rank: number
@@ -135,6 +150,73 @@ export interface PlayCount {
   lastPlayed: number
 }
 
+// ── Estadísticas y máquina del tiempo ──────────────────────────────────────────
+
+export type StatsPeriod = 'week' | 'month' | 'year' | 'all'
+
+export interface StatsArtist {
+  name: string
+  seconds: number
+  plays: number
+  thumbnail: string | null
+}
+
+export interface StatsTrack {
+  track: Track
+  plays: number
+  seconds: number
+}
+
+export interface StatsResult {
+  period: StatsPeriod
+  /** Segundos escuchados en el periodo. */
+  seconds: number
+  /** Segundos del periodo anterior del mismo tamaño; null en «Siempre». */
+  prevSeconds: number | null
+  plays: number
+  /** Segundos por día de la semana, lunes primero. */
+  weekdays: number[]
+  topArtists: StatsArtist[]
+  topTracks: StatsTrack[]
+  /** Segundos por día de los últimos 371 días; el último es hoy. */
+  heat: number[]
+  /** Días seguidos con escucha (hasta hoy o ayer). */
+  streak: number
+  /** Primera escucha registrada (ms) o null. */
+  since: number | null
+}
+
+export interface DayListen {
+  track: Track
+  at: number
+  seconds: number
+}
+
+export interface TimeTrip {
+  year: number
+  tracks: Track[]
+  /** Cuántas de las primeras son tuyas (escuchadas ese año). */
+  mine: number
+}
+
+export type PlaylistPrivacy = 'PRIVATE' | 'UNLISTED' | 'PUBLIC'
+
+export type PlaylistResult = { ok: true; id: string } | { ok: false; reason: 'no-session' | 'error'; message: string }
+
+export interface MyPlaylist {
+  id: string
+  title: string
+  thumbnail: string | null
+}
+
+export interface DownloadPrefs {
+  folder: string
+  /** Descargas a la vez (1–4). */
+  concurrency: number
+  /** Límite de espacio en GB; 0 = sin límite. */
+  limitGB: number
+}
+
 export type DownloadState = 'resolving' | 'queued' | 'saving' | 'done' | 'error'
 
 export interface DownloadItem {
@@ -157,6 +239,11 @@ export interface DownloadsState {
   totalBytes: number
   /** «Limpiar terminadas» esconde de la cola lo terminado antes de esta fecha. */
   queueClearedAt: number
+  paused: boolean
+  prefs: DownloadPrefs
+  /** Espacio libre del disco de la carpeta; null si no se sabe. */
+  freeBytes: number | null
+  byFormat: { format: string; bytes: number; count: number }[]
 }
 
 // ── Social P2P ─────────────────────────────────────────────────────────────────
@@ -168,7 +255,20 @@ export interface SocialUser {
   name: string | null
   picture: string | null
   about: string | null
+  /** Portada: URL `https://` (foto o fotograma del video) o `preset:<id>` (degradado de Dezzy). */
+  banner: string | null
+  /** Video en bucle de la portada (sin sonido, hasta 15 s). Otras apps ven `banner`. */
+  bannerVideo: string | null
 }
+
+export interface ProfileStats {
+  following: number
+  followers: number
+}
+
+/** Degradados de portada, los mismos que en el móvil. */
+export const BANNER_PRESETS = ['tiktok', 'electric', 'dusk', 'wine'] as const
+export type BannerPreset = (typeof BANNER_PRESETS)[number]
 
 export interface SocialPost {
   id: string
@@ -256,6 +356,20 @@ export interface RoomSettings {
   allowGuestsToAddTracks: boolean
   requireHostApprovalToJoin: boolean
   isPublic: boolean
+  /** Modo DJ: sólo el anfitrión decide lo que suena; los demás proponen y votan. */
+  djModeEnabled: boolean
+  /** Votos con los que una propuesta entra sola en la cola (0 = decide el anfitrión). */
+  autoQueueVotes: number
+}
+
+/** Propuesta de un invitado, con sus votos a favor. */
+export interface RoomSuggestion {
+  id: string
+  fromId: string
+  fromName: string
+  track: RoomTrack
+  votes: number
+  voters: string[]
 }
 
 export interface RoomSnapshot {
@@ -280,6 +394,21 @@ export interface RoomPlayback {
   queue: RoomTrack[] | null
 }
 
+/** Géneros de sala, los mismos que usa el móvil (TogetherRoomTheme). */
+export const ROOM_THEMES = ['MIXED', 'REGGAETON', 'POP', 'LATIN', 'LOFI', 'ROCK', 'HIP_HOP', 'RNB', 'ELECTRONIC', 'KPOP', 'JAZZ', 'CLASSICAL'] as const
+export type RoomTheme = (typeof ROOM_THEMES)[number]
+
+/** Sala pública que anuncia el servidor de Escuchar juntos. */
+export interface PublicRoom {
+  code: string
+  hostName: string
+  theme: RoomTheme
+  participants: number
+  trackTitle: string | null
+  trackArtist: string | null
+  thumbnail: string | null
+}
+
 export type TogetherState =
   | { status: 'idle'; error: string | null }
   | { status: 'connecting' }
@@ -291,6 +420,7 @@ export type TogetherState =
       room: RoomSnapshot
       chat: RoomChat[]
       pending: { id: string; name: string }[]
+      suggestions: RoomSuggestion[]
     }
 
 export type TogetherEvent =

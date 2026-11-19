@@ -1,0 +1,178 @@
+/* Dezzy Style (Haze): tu imagen o video detrás de paneles de cristal separados. */
+
+.dz-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  overflow: hidden;
+  background:
+    radial-gradient(60% 70% at 15% 20%, #7b2ff7 0%, transparent 60%),
+    radial-gradient(55% 60% at 85% 30%, #fe2c55 0%, transparent 60%),
+    radial-gradient(70% 70% at 60% 95%, #25f4ee 0%, transparent 55%),
+    #120c18;
+}
+.dz-backdrop img,
+.dz-backdrop video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.dz-backdrop-shade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.32));
+}
+[data-dezzy='true'][data-theme='light'] .dz-backdrop-shade {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.12));
+}
+
+[data-dezzy='true'] {
+  --dz-glass: 16, 12, 20;
+  --dz-rim: rgba(255, 255, 255, 0.16);
+  --dz-hi: rgba(255, 255, 255, 0.08);
+}
+[data-dezzy='true'][data-theme='light'] {
+  --dz-glass: 250, 248, 252;
+  --dz-rim: rgba(255, 255, 255, 0.55);
+  --dz-hi: rgba(255, 255, 255, 0.6);
+}
+[data-dezzy='true'] body {
+  background: #120c18;
+}
+/* El fondo va detrás de todo sin tocar el posicionamiento de los hijos (overlays fijos incluidos). */
+[data-dezzy='true'] .app {
+  isolation: isolate;
+  background: transparent;
+}
+
+/* Paneles y barra del reproductor: cristal separado, con borde de luz. */
+[data-dezzy='true'] .panel,
+[data-dezzy='true'] .player {
+  background: rgba(var(--dz-glass), var(--dz-op));
+  backdrop-filter: blur(var(--dz-blur)) saturate(1.6);
+  border: 1px solid var(--dz-rim);
+  box-shadow:
+    inset 0 1px 0 var(--dz-hi),
+    0 12px 32px rgba(0, 0, 0, 0.22);
+}
+[data-dezzy='true'] .player {
+  margin: 8px;
+  border-radius: 12px;
+}
+
+/* Dentro del cristal, las superficies dejan pasar el fondo. */
+[data-dezzy='true'] .panel,
+[data-dezzy='true'] .player {
+  --surface: transparent;
+  --surface-low: rgba(255, 255, 255, 0.04);
+  --surface-container: rgba(255, 255, 255, 0.07);
+  --surface-high: rgba(255, 255, 255, 0.1);
+  --surface-highest: rgba(255, 255, 255, 0.14);
+}
+[data-dezzy='true'][data-theme='light'] .panel,
+[data-dezzy='true'][data-theme='light'] .player {
+  --surface-low: rgba(255, 255, 255, 0.35);
+  --surface-container: rgba(255, 255, 255, 0.45);
+  --surface-high: rgba(255, 255, 255, 0.55);
+  --surface-highest: rgba(255, 255, 255, 0.65);
+}
+
+/* Menús y diálogos: cristal más denso para que se lean bien. */
+[data-dezzy='true'] .ctx-menu,
+[data-dezzy='true'] .device-menu-pop,
+[data-dezzy='true'] .dialog,
+[data-dezzy='true'] .sharesheet {
+  background: rgba(var(--dz-glass), 0.82);
+  backdrop-filter: blur(24px) saturate(1.6);
+  border: 1px solid var(--dz-rim);
+}
+
+/* Sin desenfoque (ordenadores modestos): la opacidad elegida sigue mandando, con un mínimo
+   para que el texto se lea sin el emborronado detrás. */
+[data-dezzy='true'][data-noblur='true'] .panel,
+[data-dezzy='true'][data-noblur='true'] .player {
+  backdrop-filter: none;
+  background: rgba(var(--dz-glass), max(var(--dz-op), 0.75));
+}
+[data-dezzy='true'][data-noblur='true'] .ctx-menu,
+[data-dezzy='true'][data-noblur='true'] .device-menu-pop,
+[data-dezzy='true'][data-noblur='true'] .dialog,
+[data-dezzy='true'][data-noblur='true'] .sharesheet {
+  backdrop-filter: none;
+  background: rgba(var(--dz-glass), 0.92);
+}
+
+/* Ajustes › Apariencia › Dezzy Style */
+.dz-settings {
+  display: flex;
+  flex-direction: column;
+  margin: 0 0 8px 12px;
+  padding-left: 12px;
+  border-left: 2px solid var(--primary);
+}
+.dz-bg-current {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.dz-thumb {
+  flex: none;
+  width: 96px;
+  height: 54px;
+  border-radius: 8px;
+  overflow: hidden;
+  background:
+    radial-gradient(60% 80% at 20% 20%, #7b2ff7, transparent 60%),
+    radial-gradient(60% 80% at 85% 40%, #fe2c55, transparent 60%),
+    radial-gradient(70% 70% at 60% 100%, #25f4ee, transparent 55%),
+    #120c18;
+}
+.dz-thumb img,
+.dz-thumb video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.dz-bg-current small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 260px;
+  display: block;
+}
+.dz-bg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.dz-url {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.dz-url input {
+  width: 260px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 18px;
+  border: 1px solid var(--outline-variant);
+  background: var(--surface-container);
+  color: var(--on-surface);
+  font: inherit;
+  outline: none;
+}
+.dz-url input:focus-visible {
+  border-color: var(--primary);
+}
+.dz-error {
+  color: var(--error);
+}
+
+/* El play usa --surface como color del icono: aquí es transparente, así que se fija al tono del cristal. */
+[data-dezzy='true'] .controls-buttons .play { color: rgb(var(--dz-glass)); }

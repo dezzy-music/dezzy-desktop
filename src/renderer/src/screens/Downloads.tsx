@@ -1,12 +1,15 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import type { Track } from '@shared/music'
 import type { DownloadItem, DownloadsState } from '@shared/sections'
 import { Icon } from '../components/Icon'
 import { TopBar } from '../components/Layout'
-import { StateBox, Tabs, formatBytes, timeAgo } from '../components/Section'
+import { StateBox, formatBytes, timeAgo } from '../components/Section'
 import { usePlayer } from '../store/player'
+import { useUi } from '../store/ui'
 
-type Tab = 'done' | 'queue'
+type Filter = 'all' | 'active' | 'done' | 'error'
+
+const FORMAT_COLORS = ['var(--primary)', 'var(--tertiary)', 'var(--secondary)', 'var(--outline)']
 
 const STATE: Record<DownloadItem['state'], { icon: string; label: string; cls: string }> = {
   resolving: { icon: 'manage_search', label: 'Resolviendo', cls: '' },
@@ -18,8 +21,9 @@ const STATE: Record<DownloadItem['state'], { icon: string; label: string; cls: s
 
 export function DownloadsScreen() {
   const playTracks = usePlayer((s) => s.playTracks)
+  const openSettings = useUi((s) => s.openSettings)
   const [state, setState] = useState<DownloadsState | null>(null)
-  const [tab, setTab] = useState<Tab>('done')
+  const [filter, setFilter] = useState<Filter>('all')
 
   useEffect(() => {
     void window.dezzy.downloads.get().then(setState)
@@ -28,92 +32,102 @@ export function DownloadsScreen() {
 
   const items = state?.items ?? []
   const done = useMemo(() => items.filter((i) => i.state === 'done').sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0)), [items])
-  // La cola: lo pendiente, lo que falló y lo terminado desde la última limpieza.
-  const queue = useMemo(
-    () => items.filter((i) => i.state !== 'done' || (i.finishedAt ?? 0) > (state?.queueClearedAt ?? 0)),
-    [items, state?.queueClearedAt],
-  )
-  const pending = items.filter((i) => i.state === 'queued' || i.state === 'resolving' || i.state === 'saving').length
-  const formats = [...new Set(done.map((d) => d.format).filter(Boolean))] as string[]
+  const active = useMemo(() => items.filter((i) => i.state === 'queued' || i.state === 'resolving' || i.state === 'saving'), [items])
+  const failed = useMemo(() => items.filter((i) => i.state === 'error'), [items])
   const doneTracks = done.map((d) => d.track)
+  const shown = filter === 'active' ? active : filter === 'done' ? done : filter === 'error' ? failed : [...active, ...failed, ...done]
+
+  const paused = state?.paused === true
+  const limit = (state?.prefs.limitGB ?? 0) * 1024 ** 3
+  const free = state?.freeBytes ?? null
+  // La barra mide contra el límite; sin límite, contra lo usado más lo libre del disco.
+  const scale = limit || (free !== null ? (state?.totalBytes ?? 0) + free : 0)
+  const folderName = state?.folder.split(/[\\/]/).slice(-2).join('\\') ?? ''
 
   return (
     <>
       <TopBar />
       <div className="scroll">
-        <div className="sec-head">
+        <div className="sec-head dl-top">
           <h1>Descargas</h1>
-          <button className="btn tonal" onClick={() => void window.dezzy.downloads.clearFinished().then(setState)} disabled={!queue.some((i) => i.state === 'done' || i.state === 'error')}>
-            <Icon name="done_all" /> Limpiar terminadas
+          <button className="chip" disabled title="Llegará con el resolver lossless de Dezzy" aria-disabled="true">
+            <Icon name="high_quality" /> Lossless · pronto
           </button>
-          <button className="btn outlined" onClick={() => void window.dezzy.downloads.openFolder()}>
-            <Icon name="folder_open" /> Abrir carpeta
+          <button className="chip" title={state?.folder} onClick={() => void window.dezzy.downloads.openFolder()}>
+            <Icon name="folder_open" /> {folderName}
+          </button>
+          <button className="btn tonal" disabled={!paused && !active.length} onClick={() => void window.dezzy.downloads.setPaused(!paused).then(setState)}>
+            <Icon name={paused ? 'play_arrow' : 'pause'} /> {paused ? 'Reanudar' : 'Pausar todo'}
+          </button>
+          <button className="iconbtn" aria-label="Ajustes de descargas" title="Ajustes de descargas" onClick={() => openSettings('downloads')}>
+            <Icon name="settings" />
           </button>
         </div>
 
-        <div className="dlhead">
-          <div className="stat">
-            <small>Guardado en este ordenador</small>
-            <b>{formatBytes(state?.totalBytes ?? 0)}</b>
-            <div className="note" title={state?.folder}>{state?.folder ?? ''}</div>
+        <div className="store">
+          <div className="store-head">
+            <b>
+              {formatBytes(state?.totalBytes ?? 0)}
+              {limit > 0 && ` de ${formatBytes(limit)}`}
+            </b>
+            {free !== null && <small>{formatBytes(free)} libres en el disco</small>}
           </div>
-          <div className="stat">
-            <small>Calidad de descarga</small>
-            <b>La mejor disponible</b>
-            <div className="note">
-              {formats.length ? formats.map((f) => <span key={f} className="q-hi" style={{ marginRight: 6 }}>{f}</span>) : 'Opus o AAC según la canción'}
-            </div>
-            <div className="note">Si no hay lossless, se guarda la mejor que haya.</div>
+          <div className="store-bar" aria-hidden="true">
+            {(state?.byFormat ?? []).map((f, i) => (
+              <i key={f.format} style={{ width: scale ? `${Math.max(0.5, (f.bytes / scale) * 100)}%` : 0, background: FORMAT_COLORS[i % FORMAT_COLORS.length] }} />
+            ))}
           </div>
-          <div className="stat">
-            <small>Canciones sin conexión</small>
-            <b>{done.length}</b>
-            {pending > 0 && (
-              <>
-                <div className="meter" aria-hidden="true">
-                  <i style={{ width: `${Math.round((done.length / Math.max(1, done.length + pending)) * 100)}%` }} />
-                </div>
-                <div className="note">{pending} en camino</div>
-              </>
-            )}
+          <div className="store-legend">
+            {(state?.byFormat ?? []).map((f, i) => (
+              <span key={f.format} style={{ '--c': FORMAT_COLORS[i % FORMAT_COLORS.length] } as CSSProperties}>
+                {f.format} · {f.count} · {formatBytes(f.bytes)}
+              </span>
+            ))}
+            {!state?.byFormat.length && <span style={{ '--c': 'var(--surface-highest)' } as CSSProperties}>Nada descargado todavía</span>}
           </div>
         </div>
 
-        <Tabs<Tab>
-          tabs={[
-            { id: 'done', label: 'Descargado' },
-            { id: 'queue', label: `Cola de descargas · ${queue.length}` },
-          ]}
-          value={tab}
-          onChange={setTab}
-          label="Descargas"
-        />
+        <div className="dl-filters" role="radiogroup" aria-label="Filtrar descargas">
+          {(
+            [
+              ['all', 'Todas', items.length],
+              ['active', 'Descargando', active.length],
+              ['done', 'Listas', done.length],
+              ['error', 'Con error', failed.length],
+            ] as [Filter, string, number][]
+          ).map(([id, label, n]) => (
+            <button key={id} role="radio" aria-checked={filter === id} className={`chip${filter === id ? ' on' : ''}`} onClick={() => setFilter(id)}>
+              {label}
+              {id !== 'all' && ` · ${n}`}
+            </button>
+          ))}
+          <span className="grow" />
+          {failed.length > 0 && (
+            <button className="btn text" onClick={() => void window.dezzy.downloads.retryFailed().then(setState)}>
+              <Icon name="refresh" /> Reintentar las {failed.length}
+            </button>
+          )}
+          {done.length > 0 && (filter === 'all' || filter === 'done') && (
+            <button className="btn filled" onClick={() => playTracks(doneTracks, 0)}>
+              <Icon name="play_arrow" filled /> Reproducir listas
+            </button>
+          )}
+        </div>
+        {paused && active.length > 0 && <p className="hint">Descargas en pausa: {active.length} esperando.</p>}
 
         {state === null && <div className="loading-line" aria-label="Cargando" />}
 
-        {state && tab === 'done' &&
-          (done.length ? (
-            <>
-              <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
-                <button className="btn filled" onClick={() => playTracks(doneTracks, 0)}>
-                  <Icon name="play_arrow" filled /> Reproducir todo
-                </button>
-              </div>
-              {done.map((d, i) => (
-                <Row key={d.videoId} item={d} onPlay={() => playTracks(doneTracks, i)} />
-              ))}
-            </>
-          ) : (
+        {state &&
+          (shown.length ? (
+            shown.map((d) => (
+              <Row key={d.videoId} item={d} onPlay={d.state === 'done' ? () => playTracks(doneTracks, doneTracks.indexOf(d.track)) : undefined} />
+            ))
+          ) : filter === 'all' ? (
             <StateBox icon="download" title="Aún no has descargado nada">
-              Abre una playlist o un álbum y pulsa «Descargar» para escucharlo sin conexión.
+              Abre una playlist o un álbum y pulsa «Descargar», o usa «Descargar» en el menú de cualquier canción.
             </StateBox>
-          ))}
-
-        {state && tab === 'queue' &&
-          (queue.length ? (
-            queue.map((d) => <Row key={d.videoId} item={d} onPlay={d.state === 'done' ? () => playTracks([d.track], 0) : undefined} />)
           ) : (
-            <StateBox icon="task_alt" title="La cola está vacía" />
+            <StateBox icon="task_alt" title="Nada por aquí" />
           ))}
       </div>
     </>
@@ -149,7 +163,7 @@ function Row({ item, onPlay }: { item: DownloadItem; onPlay?: () => void }) {
       </span>
       {item.state === 'error' && (
         <button className="btn text" onClick={() => void window.dezzy.downloads.add([item.track])}>
-          Reintentar
+          <Icon name="refresh" /> Reintentar
         </button>
       )}
       <button

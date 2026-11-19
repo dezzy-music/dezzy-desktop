@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactM
 import type { Track } from '@shared/music'
 import { openArtistByName } from '../lib/open'
 import { usePlayer } from '../store/player'
+import { useUi } from '../store/ui'
 import { Icon } from './Icon'
 
 export interface MenuItem {
@@ -94,6 +95,16 @@ export function trackMenu(track: Track, extra: MenuItem[] = []): MenuItem[] {
     { label: 'Añadir a la cola', icon: 'queue_music', onClick: () => p.addToQueue(track) },
     { label: 'Iniciar radio', icon: 'radio', onClick: () => p.playRadio(track), disabled: !track.videoId },
     { label: 'Ir al artista', icon: 'person', onClick: () => openArtistByName(track.artists), disabled: !track.artists },
+    { label: 'Añadir a playlist…', icon: 'playlist_add', onClick: () => useUi.getState().openPlaylistDialog([track]), disabled: !track.videoId },
+    {
+      label: 'Descargar',
+      icon: 'download',
+      onClick: () => {
+        void window.dezzy.downloads.add([track])
+        useUi.getState().showToast(`«${track.title}» a descargas`)
+      },
+      disabled: !track.videoId,
+    },
     ...extra,
   ]
 }

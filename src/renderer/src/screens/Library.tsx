@@ -165,7 +165,10 @@ export function LibraryScreen() {
       <div className="scroll">
         <div className="sec-head">
           <h1>Biblioteca</h1>
-          <button className="btn tonal" disabled title="Próximamente" aria-label="Nueva playlist (próximamente)">
+          <button className="btn outlined" onClick={() => useUi.getState().openPage('stats')}>
+            <Icon name="insights" /> Estadísticas
+          </button>
+          <button className="btn tonal" onClick={() => useUi.getState().openPlaylistDialog([])}>
             <Icon name="add" /> Nueva playlist
           </button>
         </div>

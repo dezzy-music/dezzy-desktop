@@ -3,7 +3,16 @@ import type { AudioQuality } from '@shared/music'
 
 /** Ajustes de Apariencia y de Reproductor y audio. Sólo viven en este ordenador. */
 export interface Settings {
-  theme: 'system' | 'dark' | 'light'
+  theme: 'system' | 'dark' | 'light' | 'dezzy'
+  /** Dezzy Style: fondo (dezzy-media://bg/…), su tipo y nombre, color del cristal, desenfoque (px) y opacidad (%). */
+  dzBg: string
+  dzBgKind: 'image' | 'video'
+  dzBgName: string
+  dzGlass: 'dark' | 'light'
+  dzBlur: number
+  dzOpacity: number
+  /** Video corto de la canción en el panel derecho y en Reproduciendo. */
+  canvas: boolean
   pureBlack: boolean
   dynamicColor: boolean
   palette: string
@@ -22,12 +31,25 @@ export interface Settings {
   autoSkip: boolean
   /** 0 = sin límite. */
   historyDays: number
+  /** Segundos de fundido entre canciones; 0 = sin fundido. */
+  crossfade: number
+  /** Altura máxima del videoclip (360, 480, 720 o 1080). */
+  videoQuality: number
+  /** Idioma al que se traduce la letra ('' = sin traducción). */
+  translateLang: string
 }
 
 const KEY = 'dezzy.settings'
 
 const DEFAULTS: Settings = {
   theme: 'dark',
+  dzBg: '',
+  dzBgKind: 'image',
+  dzBgName: '',
+  dzGlass: 'dark',
+  dzBlur: 28,
+  dzOpacity: 42,
+  canvas: true,
   pureBlack: false,
   dynamicColor: false,
   palette: 'Por defecto',
@@ -43,6 +65,9 @@ const DEFAULTS: Settings = {
   persistentQueue: true,
   autoSkip: true,
   historyDays: 0,
+  crossfade: 0,
+  videoQuality: 720,
+  translateLang: '',
 }
 
 function read(): Settings {

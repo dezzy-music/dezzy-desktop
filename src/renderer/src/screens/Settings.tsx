@@ -3,16 +3,21 @@ import { Avatar } from '../components/Brand'
 import { Icon } from '../components/Icon'
 import { LinkPanel } from '../components/LinkPanel'
 import { isLinked, linkedProfile, useAccounts } from '../store/accounts'
-import { AppearancePanel, PlayerPanel } from './SettingsPanels'
+import { useUi, type SettingsSection } from '../store/ui'
+import { AppearancePanel, DownloadsPanel, PlayerPanel } from './SettingsPanels'
+import { AboutPanel, IntegrationsPanel, ShortcutsPanel, WindowsPanel } from './SettingsDesktop'
 
-type SectionId = 'link' | 'appearance' | 'player' | 'downloads' | 'about'
+type SectionId = SettingsSection
 
 const SECTIONS: { id: SectionId; label: string; icon: string; soon?: boolean }[] = [
   { id: 'link', label: 'Móvil vinculado', icon: 'phonelink' },
   { id: 'appearance', label: 'Apariencia', icon: 'palette' },
-  { id: 'player', label: 'Reproductor y audio', icon: 'graphic_eq' },
-  { id: 'downloads', label: 'Descargas', icon: 'download', soon: true },
-  { id: 'about', label: 'Acerca de', icon: 'info', soon: true },
+  { id: 'player', label: 'Reproductor y audio', icon: 'tune' },
+  { id: 'downloads', label: 'Descargas', icon: 'download' },
+  { id: 'shortcuts', label: 'Atajos', icon: 'keyboard' },
+  { id: 'integrations', label: 'Integraciones', icon: 'extension' },
+  { id: 'windows', label: 'Windows', icon: 'desktop_windows' },
+  { id: 'about', label: 'Acerca de', icon: 'info' },
 ]
 
 const SYNCED = ['Tu inicio, tus mixes y tus recomendaciones', 'Tu biblioteca, tus playlists y tus me gusta']
@@ -90,7 +95,13 @@ export function SettingsScreen() {
   const linked = useAccounts((s) => isLinked(s.accounts))
   const linkStatus = useAccounts((s) => s.link.status)
   const [relinking, setRelinking] = useState(false)
-  const [section, setSection] = useState<SectionId>('link')
+  const [section, setSection] = useState<SectionId>(() => useUi.getState().settingsSection ?? 'link')
+  const wanted = useUi((s) => s.settingsSection)
+  useEffect(() => {
+    if (!wanted) return
+    setSection(wanted)
+    useUi.setState({ settingsSection: null })
+  }, [wanted])
   // Al terminar de volver a vincular, se cierra el panel del código.
   useEffect(() => {
     if (linkStatus === 'done') setRelinking(false)
@@ -123,6 +134,31 @@ export function SettingsScreen() {
       {section === 'player' && (
         <div className="settings-main scroll">
           <PlayerPanel />
+        </div>
+      )}
+      {section === 'downloads' && (
+        <div className="settings-main scroll">
+          <DownloadsPanel />
+        </div>
+      )}
+      {section === 'shortcuts' && (
+        <div className="settings-main scroll">
+          <ShortcutsPanel />
+        </div>
+      )}
+      {section === 'integrations' && (
+        <div className="settings-main scroll">
+          <IntegrationsPanel />
+        </div>
+      )}
+      {section === 'windows' && (
+        <div className="settings-main scroll">
+          <WindowsPanel />
+        </div>
+      )}
+      {section === 'about' && (
+        <div className="settings-main scroll">
+          <AboutPanel />
         </div>
       )}
       {section === 'link' && (
