@@ -21,8 +21,15 @@
  *   el contador empieza en 0 por dirección y sube de uno en uno: repetir o reordenar corta.
  *   Mensajes: {t:"ping", a} → {t:"pong", a, b} para medir el reloj; {t:"bye"}; el resto los
  *   entiende la interfaz (ConnectMessage). `pb.at` viaja en el reloj de quien lo manda.
+ *
+ * Blindaje (igual en los dos lados):
+ *   - Si los dos abren conexión a la vez, se queda la que abrió el de id menor (si sigue viva).
+ *   - Si una conexión se corta sin «bye», se reintenta sola durante RECONNECT_FOR_MS; los primeros
+ *     GRACE_MS el otro sigue contando como conectado para que la sesión no se rompa por un bache.
+ *   - Si se caen los avisos o el servidor, o cambia la red, se vuelven a abrir solos.
+ *   - Además de la difusión, se pregunta directamente a la última IP conocida de cada dispositivo.
  */
-import { app, safeStorage } from 'electron'
+import { app, powerMonitor, safeStorage } from 'electron'
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import dgram from 'node:dgram'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -42,7 +49,17 @@ const HANDSHAKE_MS = 6_000
 const OPEN_TRIES = 3
 const REFRESH_WAIT_MS = 2_000
 const PING_MS = 4_000
-const IDLE_MS = 20_000
+/** Sin recibir nada en este tiempo se da por perdida (holgado para el móvil en segundo plano). */
+const IDLE_MS = 45_000
+/** Una conexión que habló hace menos de esto se considera viva al resolver un choque. */
+const FRESH_MS = 8_000
+/** Comprobación de sockets, red y reconexiones. */
+const HEAL_MS = 1_000
+const NET_CHECK_MS = 5_000
+/** Tras un corte, el otro sigue como «conectado» este tiempo mientras se reconecta. */
+const GRACE_MS = 10_000
+/** Y se sigue intentando reconectar durante este tiempo. */
+const RECONNECT_FOR_MS = 10 * 60_000
 const MAX_FRAME = 512 * 1024
 const MAX_DEVICES = 20
 const ID_RE = /^[0-9a-f]{16}$/
@@ -56,6 +73,19 @@ interface Known {
   id: string
   name: string
   kind: DeviceKind
+  /** Última IP en la que respondió (para preguntarle directamente si la difusión no llega). */
+  ip?: string
+}
+
+/** Dispositivo con el que se cortó la conexión sin despedirse: se intenta recuperar. */
+interface Wanted {
+  name: string
+  kind: DeviceKind
+  since: number
+  next: number
+  tries: number
+  busy: boolean
+  graceOver: boolean
 }
 
 const store = jsonFile<{ id: string; devices: Known[] }>('connect.json', () => ({
@@ -101,6 +131,11 @@ let searchTimer: NodeJS.Timeout | null = null
 let announceTimer: NodeJS.Timeout | null = null
 let refreshTimer: NodeJS.Timeout | null = null
 let emitTimer: NodeJS.Timeout | null = null
+let healTimer: NodeJS.Timeout | null = null
+let starting: Promise<void> | null = null
+let netSig = ''
+let lastNetCheck = 0
+const wanted = new Map<string, Wanted>()
 const seen = new Map<string, { ip: string; port: number; lastSeen: number }>()
 let onEvent: (event: ConnectEvent) => void = () => undefined
 
@@ -159,6 +194,7 @@ function applyKey(hex: string | null): void {
 
 /** Llega al vincular el móvil (o null al desvincular). */
 export function setConnectKey(hex: string | null): void {
+  wanted.clear()
   for (const p of [...links.values()]) closePeer(p, true)
   applyKey(hex)
   try {
@@ -191,11 +227,21 @@ export function connectState(): ConnectState {
   const s = store.read()
   const live = [...links.values()].filter((p) => p.key && !p.closed)
   const peers = live.map((p) => ({ id: p.id, name: p.name, kind: p.kind, incoming: p.incoming, rtt: p.rtt }))
+  // Recién cortados: siguen contando unos segundos mientras se reconecta solo.
+  for (const [id, w] of wanted) {
+    if (!w.graceOver && !peers.some((p) => p.id === id)) peers.push({ id, name: w.name, kind: w.kind, incoming: false, rtt: null })
+  }
   return {
     ready: disc !== null,
     searching: Date.now() < searchUntil,
     self: { id: s.id, name: deviceName() },
-    devices: s.devices.map((d) => ({ ...d, available: isAvailable(d.id), connected: live.some((p) => p.id === d.id) })),
+    devices: s.devices.map((d) => ({
+      id: d.id,
+      name: d.name,
+      kind: d.kind,
+      available: isAvailable(d.id),
+      connected: peers.some((p) => p.id === d.id),
+    })),
     peers,
     peer: peers[0] ?? null,
     rtt: peers[0]?.rtt ?? null,
@@ -216,8 +262,9 @@ function emitStateSoon(): void {
 function remember(device: Known): void {
   const s = store.read()
   const old = s.devices.find((d) => d.id === device.id)
-  if (old && old.name === device.name && old.kind === device.kind) return
-  const devices = [device, ...s.devices.filter((d) => d.id !== device.id)].slice(0, MAX_DEVICES)
+  const ip = device.ip ?? old?.ip
+  if (old && old.name === device.name && old.kind === device.kind && old.ip === ip) return
+  const devices = [{ ...device, ip }, ...s.devices.filter((d) => d.id !== device.id)].slice(0, MAX_DEVICES)
   store.write({ ...s, devices })
 }
 
@@ -263,7 +310,7 @@ function onDatagram(msg: Buffer, rinfo: dgram.RemoteInfo): void {
   const kind: DeviceKind = d['kind'] === 'phone' ? 'phone' : 'pc'
   const raw = typeof d['name'] === 'string' ? d['name'].trim() : ''
   seen.set(id, { ip: rinfo.address, port, lastSeen: Date.now() })
-  remember({ id, name: raw.slice(0, 60) || (kind === 'phone' ? 'Móvil' : 'Ordenador'), kind })
+  remember({ id, name: raw.slice(0, 60) || (kind === 'phone' ? 'Móvil' : 'Ordenador'), kind, ip: rinfo.address })
   if (d['t'] === 'look') announce('here', rinfo)
   emitStateSoon()
 }
@@ -284,14 +331,33 @@ function listen(srv: net.Server, port: number): Promise<number> {
   })
 }
 
-async function start(): Promise<void> {
+/** Abre lo que falte (servidor y avisos). Se puede llamar a menudo: si ya está todo, no hace nada. */
+function start(): Promise<void> {
+  starting ??= doStart().finally(() => {
+    starting = null
+  })
+  return starting
+}
+
+async function doStart(): Promise<void> {
   if (!disc) return
   try {
     if (!server) {
       const srv = net.createServer(onIncoming)
       server = srv
-      // Si el puerto está ocupado (otra copia de Dezzy) vale cualquiera: va en el aviso.
-      tcpPort = await listen(srv, PORT).catch(() => listen(srv, 0))
+      try {
+        // Si el puerto está ocupado (otra copia de Dezzy) vale cualquiera: va en el aviso.
+        tcpPort = await listen(srv, PORT).catch(() => listen(srv, 0))
+      } catch (error) {
+        server = null
+        throw error
+      }
+      // Si el servidor se rompe luego, se suelta y el repaso periódico abre otro.
+      srv.on('error', (error) => {
+        console.warn('[connect] servidor', error.message)
+        if (server === srv) server = null
+        srv.close()
+      })
     }
     if (!udp) {
       const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true })
@@ -311,13 +377,115 @@ async function start(): Promise<void> {
       })
       udp = sock
     }
+    if (lastError) emitStateSoon()
     lastError = null
   } catch (error) {
+    // Se reintenta solo cada pocos segundos; sólo se avisa la primera vez.
+    if (!lastError) console.warn('[connect]', error)
     lastError = 'No se pudo usar la red local'
-    console.warn('[connect]', error)
+    emitStateSoon()
+    return
   }
   announce('here')
   emitStateSoon()
+}
+
+/** Huella de las IP de este ordenador: si cambia, la red cambió. */
+function netSignature(): string {
+  const out: string[] = []
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const a of list ?? []) if (a.family === 'IPv4' && !a.internal) out.push(`${a.address}/${a.netmask}`)
+  }
+  return out.sort().join(',')
+}
+
+/** La red cambió o el equipo despertó: avisos nuevos, búsqueda y reconexión inmediata. */
+function networkChanged(): void {
+  if (!disc) return
+  if (udp) {
+    const old = udp
+    udp = null
+    try {
+      old.close()
+    } catch {
+      // Ya estaba cerrado.
+    }
+  }
+  void start().then(() => {
+    announce('look')
+    lookKnown()
+    const now = Date.now()
+    for (const w of wanted.values()) w.next = Math.min(w.next, now + 500 + Math.random() * 1_000)
+  })
+}
+
+/** Pregunta directamente a la última IP de cada dispositivo conocido que no esté conectado. */
+function lookKnown(): void {
+  for (const d of store.read().devices) {
+    if (d.ip && !links.get(d.id)?.key) announce('look', { address: d.ip, port: PORT })
+  }
+}
+
+/** Repaso periódico: sockets caídos, cambios de red y reconexiones pendientes. */
+function heal(): void {
+  if (!disc) return
+  const now = Date.now()
+  if (now - lastNetCheck >= NET_CHECK_MS) {
+    lastNetCheck = now
+    const sig = netSignature()
+    if (sig !== netSig) {
+      const changed = netSig !== ''
+      netSig = sig
+      if (changed) {
+        networkChanged()
+        return
+      }
+    }
+    if (!udp || !server) void start()
+  }
+  for (const [id, w] of wanted) {
+    if (links.get(id)?.key) {
+      wanted.delete(id)
+      continue
+    }
+    if (now - w.since > RECONNECT_FOR_MS) {
+      wanted.delete(id)
+      emitStateSoon()
+      continue
+    }
+    if (!w.graceOver && now - w.since >= GRACE_MS) {
+      w.graceOver = true
+      emitStateSoon()
+    }
+    if (w.busy || now < w.next) continue
+    w.busy = true
+    w.tries++
+    void reconnect(id).finally(() => {
+      w.busy = false
+      w.next = Date.now() + Math.min(30_000, 1_000 * 2 ** Math.min(w.tries, 5)) + Math.random() * 1_000
+    })
+  }
+}
+
+async function reconnect(id: string): Promise<void> {
+  if (!isAvailable(id)) await refresh(id)
+  if (!wanted.has(id)) return
+  await openOnce(id)
+}
+
+/** Apunta un corte inesperado para reconectar solo. */
+function want(p: Peer): void {
+  if (!p.id || !disc) return
+  const now = Date.now()
+  wanted.set(p.id, {
+    name: p.name,
+    kind: p.kind,
+    since: now,
+    next: now + 300 + Math.random() * 700,
+    tries: 0,
+    busy: false,
+    graceOver: false,
+  })
 }
 
 export function search(): void {
@@ -393,6 +561,8 @@ function closePeer(p: Peer, bye: boolean): void {
 }
 
 function drop(p: Peer, message?: string): false {
+  // Estaba conectado y se cortó sin despedirse: se intentará recuperar.
+  if (p.key && !p.closed && links.get(p.id) === p) want(p)
   const report = p.onReady
   p.onReady = undefined
   closePeer(p, false)
@@ -402,9 +572,28 @@ function drop(p: Peer, message?: string): false {
 
 function ready(p: Peer): boolean {
   const old = links.get(p.id)
-  if (old && old !== p) closePeer(old, false)
-  else if (!old && links.size >= MAX_LINKS) return drop(p, 'Ya hay 4 dispositivos conectados')
+  if (old && old !== p) {
+    // Choque: los dos abrieron a la vez. Gana la que abrió el de id menor, igual en los dos lados,
+    // siempre que la vieja siga viva; si no, la nueva sustituye a la vieja.
+    const self = store.read().id
+    const oldOpener = old.incoming ? old.id : self
+    const newOpener = p.incoming ? p.id : self
+    const oldAlive = !!old.key && !old.closed && Date.now() - old.lastRx < FRESH_MS
+    if (oldAlive && oldOpener !== newOpener && oldOpener < newOpener) {
+      const report = p.onReady
+      p.onReady = undefined
+      closePeer(p, false)
+      report?.(true)
+      return false
+    }
+    // Primero la nueva, para que la interfaz no vea un «se perdió» entre medias.
+    links.set(p.id, p)
+    closePeer(old, false)
+  } else if (!old && links.size >= MAX_LINKS) {
+    return drop(p, 'Ya hay 4 dispositivos conectados')
+  }
   links.set(p.id, p)
+  wanted.delete(p.id)
   remember({ id: p.id, name: p.name, kind: p.kind })
   const ping = () => {
     if (p.closed) return
@@ -472,6 +661,8 @@ function onSecure(p: Peer, msg: Record<string, unknown>): void {
     return
   }
   if (t === 'bye') {
+    // Se despidió a propósito: no hay que reconectar.
+    if (links.get(p.id) === p) wanted.delete(p.id)
     closePeer(p, false)
     return
   }
@@ -617,10 +808,14 @@ export function send(message: ConnectMessage, to?: string, except?: string): voi
 }
 
 export function close(id?: string): void {
+  if (id) wanted.delete(id)
+  else wanted.clear()
   for (const p of [...links.values()]) if (!id || p.id === id) closePeer(p, true)
+  emitStateSoon()
 }
 
 export function forget(id: string): void {
+  wanted.delete(id)
   const linked = links.get(id)
   if (linked) closePeer(linked, true)
   seen.delete(id)
@@ -640,17 +835,25 @@ export function initConnect(listener: (event: ConnectEvent) => void): void {
   } catch {
     applyKey(null)
   }
-  void start()
-  announceTimer = setInterval(() => announce('here'), ANNOUNCE_MS)
+  netSig = netSignature()
+  void start().then(lookKnown)
+  announceTimer = setInterval(() => {
+    announce('here')
+    lookKnown()
+  }, ANNOUNCE_MS)
   // Los que dejan de anunciarse pasan a «No disponible ahora».
   refreshTimer = setInterval(() => {
     if (store.read().devices.length) emitStateSoon()
   }, 10_000)
+  healTimer = setInterval(heal, HEAL_MS)
+  // Al despertar, el Wi-Fi y las direcciones pueden haber cambiado.
+  powerMonitor.on('resume', () => setTimeout(networkChanged, 2_000))
 }
 
 export function closeConnect(): void {
+  wanted.clear()
   for (const p of [...links.values()]) closePeer(p, true)
-  for (const t of [announceTimer, refreshTimer, searchTimer]) if (t) clearTimeout(t)
+  for (const t of [announceTimer, refreshTimer, searchTimer, healTimer]) if (t) clearTimeout(t)
   udp?.close()
   udp = null
   server?.close()
