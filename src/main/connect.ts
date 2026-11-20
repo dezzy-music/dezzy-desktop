@@ -39,6 +39,8 @@ const SEARCH_MS = 12_000
 const SEARCH_EVERY_MS = 3_000
 const AVAILABLE_MS = 40_000
 const HANDSHAKE_MS = 6_000
+const OPEN_TRIES = 3
+const REFRESH_WAIT_MS = 2_000
 const PING_MS = 4_000
 const IDLE_MS = 20_000
 const MAX_FRAME = 512 * 1024
@@ -549,17 +551,60 @@ function onIncoming(sock: net.Socket): void {
   sock.once('close', () => pending--)
 }
 
-export function open(id: string): Promise<{ ok: true } | { ok: false; message: string }> {
-  if (!disc) return Promise.resolve({ ok: false, message: 'Vincula el móvil para usar Dispositivos' })
+type OpenResult = { ok: true } | { ok: false; message: string }
+
+/**
+ * Abre conexión con un dispositivo del grupo. Reintenta sola hasta OPEN_TRIES veces: lo normal es
+ * que el primer intento falle porque la dirección que teníamos del otro ya no vale (cambió de
+ * puerto, el Wi-Fi del móvil se durmió o aún no había contestado a la búsqueda). Antes de cada
+ * reintento se le pregunta «¿dónde estás?» y se espera un momento a su respuesta.
+ */
+export async function open(id: string): Promise<OpenResult> {
+  let last: OpenResult = { ok: false, message: 'No se pudo conectar' }
+  for (let attempt = 0; attempt < OPEN_TRIES; attempt++) {
+    if (attempt > 0) await refresh(id)
+    const { result, retry } = await openOnce(id)
+    if (result.ok) return result
+    last = result
+    if (!retry) break
+  }
+  return last
+}
+
+/** Pide al dispositivo que se anuncie y espera (poco) a que conteste con su dirección. */
+async function refresh(id: string): Promise<void> {
+  if (!udp) await start()
+  const before = seen.get(id)
+  announce('look')
+  // También directo a la última dirección conocida, por si la difusión se pierde.
+  if (before) announce('look', { address: before.ip, port: PORT })
+  const since = before?.lastSeen ?? 0
+  const until = Date.now() + REFRESH_WAIT_MS
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 150))
+    if ((seen.get(id)?.lastSeen ?? 0) > since) return
+  }
+}
+
+/** Un intento; `retry` dice si merece la pena volver a probar. */
+function openOnce(id: string): Promise<{ result: OpenResult; retry: boolean }> {
+  const fail = (message: string, retry: boolean) => Promise.resolve({ result: { ok: false as const, message }, retry })
+  if (!disc) return fail('Vincula el móvil para usar Dispositivos', false)
   const linked = links.get(id)
-  if (linked?.key && !linked.closed) return Promise.resolve({ ok: true })
-  if (links.size >= MAX_LINKS) return Promise.resolve({ ok: false, message: 'Ya suena en 4 dispositivos, el máximo' })
+  if (linked?.key && !linked.closed) return Promise.resolve({ result: { ok: true }, retry: false })
+  if (links.size >= MAX_LINKS) return fail('Ya suena en 4 dispositivos, el máximo', false)
   const where = seen.get(id)
-  if (!where || !isAvailable(id)) return Promise.resolve({ ok: false, message: 'No disponible ahora' })
+  if (!where || !isAvailable(id)) return fail('No disponible ahora', true)
   return new Promise((resolve) => {
     const sock = net.connect({ host: where.ip, port: where.port })
     const p = attach(sock, false, id)
-    p.onReady = (ok, message) => resolve(ok ? { ok: true } : { ok: false, message: message ?? 'No se pudo conectar' })
+    p.onReady = (ok, message) => {
+      if (ok) resolve({ result: { ok: true }, retry: false })
+      else {
+        const text = message ?? 'No se pudo conectar'
+        resolve({ result: { ok: false, message: text }, retry: !/^Ya hay|no es de tu grupo/.test(text) })
+      }
+    }
     sock.once('connect', () => sendPlain(p, hello(p)))
   })
 }
