@@ -84,9 +84,17 @@ export function clearBackground(): void {
 }
 
 /** Sirve el fondo con soporte de rangos (el video se repite y salta sin cortes). */
-export function backgroundResponse(name: string, range: string | null): Response {
+export function backgroundResponse(requested: string, range: string | null): Response {
+  if (!NAME_RE.test(requested)) return new Response(null, { status: 404 })
+  let name = requested
+  // Sólo se guarda un fondo: si el nombre guardado ya no existe (se cambió desde otra ventana o perfil),
+  // se sirve el que haya del mismo tipo en vez de dejar una imagen rota.
+  if (!existsSync(join(dir(), name)) && existsSync(dir())) {
+    const video = VIDEO_EXT.includes(extname(name).slice(1))
+    name = readdirSync(dir()).find((f) => NAME_RE.test(f) && VIDEO_EXT.includes(extname(f).slice(1)) === video) ?? name
+  }
   const path = join(dir(), name)
-  if (!NAME_RE.test(name) || !existsSync(path)) return new Response(null, { status: 404 })
+  if (!existsSync(path)) return new Response(null, { status: 404 })
   const size = statSync(path).size
   const mime = MIME[extname(name).slice(1)] ?? 'application/octet-stream'
   const m = /bytes=(\d*)-(\d*)/.exec(range ?? '')

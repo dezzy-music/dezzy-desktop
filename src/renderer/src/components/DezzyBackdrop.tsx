@@ -24,7 +24,15 @@ export function DezzyBackdrop() {
   return (
     <div className="dz-backdrop" aria-hidden>
       {bg && kind === 'video' && <video ref={video} key={bg} src={bg} muted loop autoPlay playsInline />}
-      {bg && kind === 'image' && <img key={bg} src={bg} alt="" draggable={false} />}
+      {bg && kind === 'image' && (
+        <img
+          key={bg}
+          src={bg}
+          alt=""
+          draggable={false}
+          onError={(e) => (e.currentTarget.style.visibility = 'hidden')}
+        />
+      )}
       <div className="dz-backdrop-shade" />
     </div>
   )

@@ -18,9 +18,13 @@ export function VideoPane({ track, onNoVideo }: { track: Track; onNoVideo?(): vo
   const [state, setState] = useState<State>({ status: 'searching' })
   const video = useRef<HTMLVideoElement>(null)
   const key = track.videoId ?? `${track.title}|${track.artists}`
+  // Reintentos: «Buscar de nuevo» y un segundo intento automático si el stream falla al cargar.
+  const [attempt, setAttempt] = useState(0)
+  const retried = useRef(false)
 
   useEffect(() => {
     let alive = true
+    retried.current = false
     const cached = found.get(key)
     if (cached !== undefined) {
       setState(cached ? { status: 'ready', id: cached } : { status: 'none' })
@@ -31,14 +35,20 @@ export function VideoPane({ track, onNoVideo }: { track: Track; onNoVideo?(): vo
       .findVideo(track)
       .catch(() => null)
       .then((id) => {
-        found.set(key, id)
+        // Sólo se recuerda lo encontrado: un fallo de red no deja la canción «sin videoclip» para siempre.
+        if (id) found.set(key, id)
         if (alive) setState(id ? { status: 'ready', id } : { status: 'none' })
       })
     return () => {
       alive = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key])
+  }, [key, attempt])
+
+  const retry = () => {
+    found.delete(key)
+    setAttempt((n) => n + 1)
+  }
 
   useEffect(() => {
     if (state.status === 'none') onNoVideo?.()
@@ -82,13 +92,19 @@ export function VideoPane({ track, onNoVideo }: { track: Track; onNoVideo?(): vo
       {state.status === 'ready' ? (
         <video
           ref={video}
-          key={`${state.id}@${quality}`}
+          key={`${state.id}@${quality}#${attempt}`}
           src={videoUrl(state.id, quality)}
           muted
           playsInline
           preload="auto"
           onLoadedMetadata={(e) => (e.currentTarget.currentTime = audioTime())}
-          onError={() => setState({ status: 'error' })}
+          onError={() => {
+            if (retried.current) setState({ status: 'error' })
+            else {
+              retried.current = true
+              setAttempt((n) => n + 1)
+            }
+          }}
           onDoubleClick={(e) => (document.fullscreenElement ? void document.exitFullscreen() : void e.currentTarget.parentElement?.requestFullscreen())}
         />
       ) : (
@@ -102,6 +118,12 @@ export function VideoPane({ track, onNoVideo }: { track: Track; onNoVideo?(): vo
                 ? 'Esta canción no tiene videoclip'
                 : 'No se pudo cargar el vídeo'}
           </span>
+          {state.status !== 'searching' && (
+            <button className="btn tonal" onClick={retry}>
+              <Icon name="refresh" />
+              Buscar de nuevo
+            </button>
+          )}
         </div>
       )}
       {state.status === 'ready' && <small className="vidhint">F o doble clic: pantalla completa</small>}

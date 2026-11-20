@@ -99,7 +99,9 @@ function RelaunchRow() {
         disabled={busy}
         onClick={() => {
           setBusy(true)
-          void window.dezzy.desktop.relaunch().catch(() => setBusy(false))
+          Promise.resolve()
+            .then(() => window.dezzy.desktop.relaunch())
+            .catch(() => setBusy(false))
         }}
       >
         <Icon name="restart_alt" />

@@ -27,7 +27,8 @@ export function registerDesktopIpc(allowed: (event: IpcMainInvokeEvent | IpcMain
   handle('appearance:clear', () => appearance.clearBackground())
 
   // Reinicia la app (p. ej. para que la barra de tareas tome el icono nuevo).
-  handle('app:relaunch', () => {
+  handle('app:relaunch', async () => {
+    await desktop.shortcutsReady()
     app.relaunch()
     app.exit(0)
   })

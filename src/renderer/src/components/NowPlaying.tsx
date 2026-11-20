@@ -240,9 +240,10 @@ export function PlayerOverlays() {
 }
 
 /** Lo que se ve de la barra de progreso: los mismos estilos que la app de Android. */
-function SeekArt({ style }: { style: Settings['slider'] }) {
+function SeekArt({ style, pct, moving }: { style: Settings['slider']; pct: number; moving: boolean }) {
   return (
     <>
+      {style === 'aurora' && <AuroraTrack pct={pct} moving={moving} />}
       <div className="seek-rest" />
       <div className="seek-fill">
         {(style === 'wavy' || style === 'circular') && (
@@ -260,7 +261,7 @@ function SeekArt({ style }: { style: Settings['slider'] }) {
 export function SeekPreview({ style, big }: { style: Settings['slider']; big?: boolean }) {
   return (
     <span className={`seek2 seek-preview moving${big ? ' big' : ''}`} data-style={style} style={{ '--pct': '45%' } as CSSProperties} aria-hidden="true">
-      <SeekArt style={style} />
+      <SeekArt style={style} pct={45} moving />
     </span>
   )
 }
@@ -291,7 +292,7 @@ export function Seek({
   }
   return (
     <div className={`seek2${playing ? ' moving' : ''}`} data-style={style} style={{ '--pct': `${pct}%` } as CSSProperties}>
-      <SeekArt style={style} />
+      <SeekArt style={style} pct={pct} moving={playing} />
       <input
         type="range"
         min={0}
@@ -315,6 +316,123 @@ const WAVE = (() => {
   for (let x = 0; x < 2000; x += 20) d += ` Q${x + 5} 2 ${x + 10} 8 T${x + 20} 8`
   return d
 })()
+
+/** «#rrggbb», «rgb(…)» o «color(srgb …)» → HSL (h en grados, s y l de 0 a 1). */
+function cssToHsl(c: string): [number, number, number] {
+  const n = (c.match(/[\d.]+/g) ?? ['255', '255', '255']).slice(0, 3).map(Number)
+  const [r, g, b] = c.startsWith('color(') ? n : n.map((v) => v / 255)
+  const max = Math.max(r, g, b)
+  const min = Math.min(r, g, b)
+  const l = (max + min) / 2
+  if (max === min) return [0, 0, l]
+  const d = max - min
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min)
+  const h = max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4
+  return [h * 60, s, l]
+}
+
+/**
+ * Aurora, igual que en Android: tres cintas translúcidas cuyo matiz gira alrededor del acento
+ * (−38°, 0°, +34°), con ondas y velocidades sembradas por canción, y un orbe con halo en la cabeza.
+ */
+function AuroraTrack({ pct, moving }: { pct: number; moving: boolean }) {
+  const ref = useRef<HTMLCanvasElement>(null)
+  const pctRef = useRef(pct)
+  pctRef.current = pct
+  const key = usePlayer((s) => currentTrack(s)?.videoId ?? '')
+  useEffect(() => {
+    const c = ref.current
+    const ctx = c?.getContext('2d')
+    if (!c || !ctx) return
+    let seed = 7
+    for (const ch of key) seed = (seed * 31 + ch.charCodeAt(0)) | 0
+    const rnd = () => {
+      seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff
+      return seed / 0x7fffffff
+    }
+    const ribbons = [-38, 0, 34].map((shift) => ({
+      shift,
+      amp: 0.55 + rnd() * 0.45,
+      wl: 0.55 + rnd() * 0.75,
+      speed: (rnd() < 0.5 ? 1 : -1) * (1 + rnd()),
+      phase: rnd() * Math.PI * 2,
+    }))
+    const TAU = Math.PI * 2
+    const t0 = performance.now()
+    let raf = 0
+    const frame = (now: number) => {
+      const dpr = window.devicePixelRatio || 1
+      const w = c.clientWidth
+      const h = c.clientHeight
+      if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
+        c.width = Math.round(w * dpr)
+        c.height = Math.round(h * dpr)
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      ctx.clearRect(0, 0, w, h)
+      const css = getComputedStyle(c)
+      const [hh, ss, ll] = cssToHsl(css.color)
+      const time = moving ? ((now - t0) / 7000) % 1 : 0.18
+      const pad = 6
+      const cy = h / 2
+      const span = w - pad * 2
+      const head = pad + (span * Math.min(100, Math.max(0, pctRef.current))) / 100
+      ctx.lineCap = 'round'
+      ctx.lineJoin = 'round'
+      // Línea base de «cielo nocturno».
+      ctx.strokeStyle = css.getPropertyValue('--bg').trim() || 'rgb(255 255 255 / 0.12)'
+      ctx.globalAlpha = 0.5
+      ctx.lineWidth = 2
+      ctx.beginPath()
+      ctx.moveTo(pad, cy)
+      ctx.lineTo(w - pad, cy)
+      ctx.stroke()
+      ctx.globalAlpha = 1
+      const travelled = head - pad
+      if (travelled > 1) {
+        const samples = Math.min(96, Math.max(2, Math.floor(travelled / 6)))
+        for (const r of ribbons) {
+          const color = (a: number) => `hsl(${hh + r.shift} ${Math.round(ss * 100)}% ${Math.round(ll * 100)}% / ${a})`
+          ctx.beginPath()
+          for (let i = 0; i <= samples; i++) {
+            const f = i / samples
+            const x = pad + travelled * f
+            const taper = Math.pow(Math.sin(f * Math.PI), 0.7)
+            const y = cy + taper * 5 * r.amp * Math.sin((TAU * f) / r.wl + r.phase + TAU * r.speed * time)
+            if (i === 0) ctx.moveTo(x, y)
+            else ctx.lineTo(x, y)
+          }
+          // Brillo suave debajo de la cinta nítida.
+          ctx.save()
+          ctx.filter = 'blur(6px)'
+          ctx.strokeStyle = color(0.2)
+          ctx.lineWidth = 2.6 * 2.4
+          ctx.stroke()
+          ctx.restore()
+          ctx.strokeStyle = color(0.55)
+          ctx.lineWidth = 2.6
+          ctx.stroke()
+        }
+      }
+      // Cabeza: orbe frío con halo.
+      const halo = ctx.createRadialGradient(head, cy, 0, head, cy, 11)
+      halo.addColorStop(0, `hsl(${hh} ${Math.round(ss * 100)}% ${Math.round(ll * 100)}% / 0.55)`)
+      halo.addColorStop(1, `hsl(${hh} ${Math.round(ss * 100)}% ${Math.round(ll * 100)}% / 0)`)
+      ctx.fillStyle = halo
+      ctx.beginPath()
+      ctx.arc(head, cy, 11, 0, TAU)
+      ctx.fill()
+      ctx.fillStyle = `hsl(${hh} ${Math.round(ss * 60)}% 94%)`
+      ctx.beginPath()
+      ctx.arc(head, cy, 3.6, 0, TAU)
+      ctx.fill()
+      raf = requestAnimationFrame(frame)
+    }
+    raf = requestAnimationFrame(frame)
+    return () => cancelAnimationFrame(raf)
+  }, [key, moving])
+  return <canvas ref={ref} className="aurora" aria-hidden="true" />
+}
 
 const WAVE_SOFT = (() => {
   let d = 'M0 8'

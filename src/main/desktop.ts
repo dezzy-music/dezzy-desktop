@@ -4,6 +4,7 @@
  * Windows» y atajos globales. El panel multimedia del sistema lo pone Chromium con
  * `navigator.mediaSession` (ventana principal). No hace falta ningún módulo nativo.
  */
+import { execFile } from 'node:child_process'
 import { app, BrowserWindow, globalShortcut, Menu, nativeImage, net, Notification, shell, Tray, type NativeImage } from 'electron'
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -124,7 +125,7 @@ export function setIcons(urls: Partial<DesktopIcons>): void {
     if (name === 'window') {
       appChanged = true
       saveAppIcon(buffer)
-      void updateShortcutIcon(buffer)
+      shortcutJob = updateShortcutIcon(buffer)
     }
   }
   ensureTray()
@@ -181,6 +182,12 @@ function pngToIco(png: Buffer): Buffer {
 }
 
 let shortcutHash = ''
+let shortcutJob: Promise<void> = Promise.resolve()
+
+/** Espera a que los accesos directos tengan el icono nuevo (antes de reiniciar la app). */
+export function shortcutsReady(): Promise<void> {
+  return shortcutJob.catch(() => undefined)
+}
 
 /**
  * Accesos directos del menú Inicio, del escritorio y de la barra de tareas: se les pone el icono elegido (un .ico en la
@@ -203,12 +210,24 @@ async function updateShortcutIcon(png: Buffer): Promise<void> {
     const pinned = join(app.getPath('appData'), 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'TaskBar')
     if (existsSync(pinned)) for (const f of readdirSync(pinned)) if (f.toLowerCase().endsWith('.lnk')) links.push(join(pinned, f))
     const exe = process.execPath.toLowerCase()
+    let changed = false
     for (const link of links) {
-      if (!existsSync(link)) continue
-      const current = shell.readShortcutLink(link)
-      if (current.target?.toLowerCase() !== exe || current.icon === ico) continue
-      shell.writeShortcutLink(link, 'update', { ...current, icon: ico, iconIndex: 0 })
+      // Uno roto (p. ej. un anclado de otra app sin destino) no debe impedir los demás.
+      try {
+        if (!existsSync(link)) continue
+        const current = shell.readShortcutLink(link)
+        if (current.target?.toLowerCase() !== exe || current.icon === ico) continue
+        if (shell.writeShortcutLink(link, 'update', { ...current, icon: ico, iconIndex: 0 })) changed = true
+      } catch {
+        // Ese acceso directo se queda como está.
+      }
     }
+    // La barra de tareas agrupa por AppUserModelId y pinta el icono del acceso directo, que Windows
+    // guarda en caché: se le pide que la refresque para que no siga el viejo.
+    if (changed)
+      await new Promise<void>((resolve) => {
+        execFile('ie4uinit.exe', ['-show'], { windowsHide: true, timeout: 8000 }, () => resolve())
+      })
   } catch {
     // Sin permisos o sin acceso directo: se queda el icono de siempre.
   }
