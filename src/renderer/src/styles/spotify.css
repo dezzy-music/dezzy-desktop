@@ -2518,3 +2518,75 @@ button.lib-shortcut {
 .theme-mini.dezzy { background: linear-gradient(160deg, #3a5a8c, #c76a4b); }
 .theme-mini.dezzy i { background: rgb(20 20 20 / 0.45); backdrop-filter: blur(4px); }
 .set-find input::placeholder { color: color-mix(in srgb, var(--on-surface) 60%, transparent); }
+
+/* ── Fase 5 · Inicio (boceto A): chips arriba, accesos 4×2 con botón coral y páginas como tarjetas ── */
+.home-a .home-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 18px 0 20px; }
+.home-a .home-src { margin-left: auto; }
+.home-a .hello { margin: 0 0 14px; }
+.home-a .hello h1 { font: 800 30px var(--font-display, var(--font)); letter-spacing: -0.02em; }
+.quick-item { position: relative; min-width: 0; }
+.quick-item .quick-tile { width: 100%; }
+.quick-item .quick-tile span { padding-right: 48px; }
+.quick-play {
+  position: absolute; right: 10px; top: 50%; width: 34px; height: 34px; border-radius: 50%;
+  display: grid; place-items: center; background: var(--primary); color: var(--on-primary);
+  box-shadow: 0 6px 14px rgb(0 0 0 / 0.4); opacity: 0; transform: translateY(-50%) scale(0.92);
+  transition: opacity 0.15s, transform 0.15s;
+}
+.quick-item:hover .quick-play, .quick-item:focus-within .quick-play { opacity: 1; transform: translateY(-50%); }
+.quick-play:hover { transform: translateY(-50%) scale(1.06) !important; }
+.page-cover { display: grid !important; place-items: center; color: #fff; }
+.page-cover.tm { background: linear-gradient(135deg, #f2606d, #6d2a8a); }
+.page-cover.st { background: linear-gradient(135deg, #1db954, #0b3d2a); }
+
+/* ── Fase 5 · Bienvenida (boceto A): cintas a la izquierda, panel negro con QR y pasos ── */
+.welcome { grid-template-columns: minmax(0, 1.2fr) minmax(400px, 460px); }
+.welcome-hero { border-radius: 8px; background: linear-gradient(180deg, #2a0f15, #0b0b0b); }
+.welcome-hero h1 { font: 800 44px/1.05 var(--font-display, var(--font)); letter-spacing: -0.03em; }
+.welcome-accounts { border-radius: 8px; justify-content: flex-start; padding: 44px 36px 28px; gap: 4px; }
+.welcome-accounts h2 { font: 800 28px var(--font-display, var(--font)); letter-spacing: -0.01em; }
+.welcome .link-panel { display: flex; flex-direction: column; gap: 18px; }
+.welcome .link-qr { width: 196px; height: 196px; border-radius: 12px; background: #fff; padding: 10px; display: grid; place-items: center; color: #121212; }
+.welcome .link-qr img { width: 100%; height: 100%; }
+.welcome .link-code { font: 700 26px ui-monospace, 'Cascadia Mono', monospace; letter-spacing: 0.16em; color: var(--on-surface); }
+.welcome .link-steps { list-style: none; counter-reset: st; padding: 0; margin: 0 0 14px; display: flex; flex-direction: column; gap: 12px; }
+.welcome .link-steps li { counter-increment: st; display: flex; align-items: center; gap: 14px; font-size: 14px; color: var(--on-surface); }
+.welcome .link-steps li::before {
+  content: counter(st); width: 28px; height: 28px; border-radius: 50%; flex: none; display: grid; place-items: center;
+  font: 700 13px var(--font); background: color-mix(in srgb, var(--on-surface) 12%, transparent);
+}
+.welcome .link-steps li:first-child::before { background: var(--primary); color: var(--on-primary); }
+.welcome-footer { margin-top: auto; padding-top: 18px; }
+.welcome-footer .btn.text { height: 32px; padding: 0 16px; border-radius: 16px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--on-surface) 45%, transparent); color: var(--on-surface); font-weight: 600; }
+.welcome-footer .btn.text:hover { box-shadow: inset 0 0 0 1px var(--on-surface); transform: scale(1.03); }
+
+/* ── Fase 5 · Mini reproductor (boceto A): barra negra, portada cuadrada y progreso coral ── */
+.mini { background: #121212; border-radius: 10px; }
+.mini-bg { display: none; }
+.mini-row { gap: 12px; padding: 12px 12px 12px; }
+.mini-art { width: 64px; height: 64px; border-radius: 4px; box-shadow: 0 4px 12px rgb(0 0 0 / 0.5); }
+.mini-ti b { font: 600 14px var(--font, Poppins); }
+.mini-ti span { color: #b3b3b3; }
+.mini-ctl { gap: 2px; }
+.mini-ctl button:not(.pp) { color: #b3b3b3; }
+.mini-ctl button:not(.pp):hover { color: #fff; }
+.mini-ctl .pp { width: 34px; height: 34px; background: #fff; color: #000; }
+.mini-ctl .pp:hover { transform: scale(1.06); }
+.mini-side button { color: #b3b3b3; }
+.mini-side button.on { color: #f2606d; }
+.mini-prog { height: 6px; }
+.mini-prog::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: #333; }
+.mini-prog::before { z-index: 1; background: #f2606d; }
+.mini:hover .mini-prog::before, .mini:hover .mini-prog::after { height: 4px; }
+.mini.card .mini-lyr { padding: 22px 18px 4px; }
+.mini.card .mini-lyr b { font: 700 22px/1.25 var(--font-display, Poppins); }
+.mini.card .mini-lyr span { font: 700 17px/1.25 var(--font-display, Poppins); color: rgb(255 255 255 / 0.45); }
+.mini.card .mini-art { width: 48px; height: 48px; }
+/* Una sola fila de chips que se desliza, como en Spotify. */
+.home-a .home-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(90deg, #000 calc(100% - 48px), transparent); }
+.home-a .home-chips::-webkit-scrollbar { display: none; }
+.home-a .hello-row { justify-content: space-between; }
+.welcome-accounts { border: 0; }
+/* El modo tarjeta del mini comparte la clase .card con las tarjetas de música: se anula lo de ellas. */
+.mini.card { position: fixed; inset: 0; padding: 0; border-radius: 10px; text-align: initial; }
+.mini.card:hover { background: #121212; }

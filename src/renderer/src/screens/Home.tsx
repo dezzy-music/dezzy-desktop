@@ -4,8 +4,7 @@ import { hiRes } from '../lib/art'
 import type { HomeResult, MusicSection } from '@shared/music'
 import { Card } from '../components/Card'
 import { Icon } from '../components/Icon'
-import { openItem } from '../lib/open'
-import { TopBar } from '../components/Layout'
+import { openItem, playItem } from '../lib/open'
 import { isLinked, linkedProfile, useAccounts } from '../store/accounts'
 import { useUi } from '../store/ui'
 
@@ -14,6 +13,21 @@ function greeting(date = new Date()): string {
   if (h >= 6 && h < 14) return 'Buenos días'
   if (h >= 14 && h < 21) return 'Buenas tardes'
   return 'Buenas noches'
+}
+
+/** Tarjeta de una página de Dezzy (Máquina del tiempo, Estadísticas) con la misma forma que las de música. */
+function PageCard({ icon, title, sub, tone, onOpen }: { icon: string; title: string; sub: string; tone: string; onOpen(): void }) {
+  return (
+    <div className="card">
+      <button className="card-open" title={title} onClick={onOpen}>
+        <span className={`card-cover page-cover ${tone}`}>
+          <Icon name={icon} filled size={64} />
+        </span>
+        <b>{title}</b>
+        <small>{sub}</small>
+      </button>
+    </div>
+  )
 }
 
 /** Accesos rápidos de la primera sección del inicio, en dos filas como en YouTube Music. */
@@ -26,17 +40,24 @@ function QuickPicks({ section }: { section: MusicSection }) {
       </div>
       <div className="quick">
         {section.items.slice(0, 8).map((item) => (
-          <button key={item.id} className="quick-tile" title={item.title} onClick={() => openItem(item)}>
-            {item.thumbnail ? (
-              <img src={hiRes(item.thumbnail, 120)} alt="" loading="lazy" referrerPolicy="no-referrer" />
-            ) : (
-              <i />
+          <div key={item.id} className="quick-item">
+            <button className="quick-tile" title={item.title} onClick={() => openItem(item)}>
+              {item.thumbnail ? (
+                <img src={hiRes(item.thumbnail, 120)} alt="" loading="lazy" referrerPolicy="no-referrer" />
+              ) : (
+                <i />
+              )}
+              <span>
+                <b>{item.title}</b>
+                <small>{item.subtitle}</small>
+              </span>
+            </button>
+            {item.type !== 'other' && (
+              <button className="quick-play" aria-label={`Reproducir ${item.title}`} title="Reproducir" onClick={() => void playItem(item)}>
+                <Icon name="play_arrow" filled size={22} />
+              </button>
             )}
-            <span>
-              <b>{item.title}</b>
-              <small>{item.subtitle}</small>
-            </span>
-          </button>
+          </div>
         ))}
       </div>
     </section>
@@ -99,32 +120,18 @@ export function HomeScreen() {
     }
   }, [washArt])
 
+  const openPage = useUi((s) => s.openPage)
+  const pages = (
+    <>
+      <PageCard icon="history_toggle_off" tone="tm" title="Máquina del tiempo" sub={`Lo que sonaba en ${new Date().getFullYear() - 10}`} onOpen={() => openPage('timemachine')} />
+      <PageCard icon="insights" tone="st" title="Estadísticas" sub="Tus escuchas y tu racha" onOpen={() => openPage('stats')} />
+    </>
+  )
+
   return (
     <>
       <div className="home-wash" aria-hidden="true" style={wash ? ({ '--wash': wash } as CSSProperties) : undefined} />
-      <TopBar>
-        {home?.ok && (
-          <span className="home-src" title="De dónde sale el inicio">
-            <i className={home.signedIn ? '' : 'anon'} />
-            {home.signedIn ? 'De tu cuenta' : 'Sin cuenta · general'}
-          </span>
-        )}
-      </TopBar>
-      <div className="scroll">
-        <div className="hello hello-row">
-          <h1>
-            {greeting()}
-            {firstName ? `, ${firstName}` : ''}
-          </h1>
-          <span className="grow" />
-          <button className="chip" onClick={() => useUi.getState().openPage('timemachine')}>
-            <Icon name="history_toggle_off" /> Máquina del tiempo
-          </button>
-          <button className="chip" onClick={() => useUi.getState().openPage('stats')}>
-            <Icon name="insights" /> Estadísticas
-          </button>
-        </div>
-
+      <div className="scroll home-a">
         {filters.length > 0 && (
           <div className="home-chips" role="toolbar" aria-label="Filtros de YouTube Music">
             <button className={`chip ${filter === null ? 'on' : ''}`} aria-pressed={filter === null} onClick={() => setFilter(null)}>
@@ -142,6 +149,19 @@ export function HomeScreen() {
             ))}
           </div>
         )}
+
+        <div className="hello hello-row">
+          <h1>
+            {greeting()}
+            {firstName ? `, ${firstName}` : ''}
+          </h1>
+          {home?.ok && (
+            <span className="home-src" title="De dónde sale el inicio">
+              <i className={home.signedIn ? '' : 'anon'} />
+              {home.signedIn ? 'De tu cuenta' : 'Sin cuenta · general'}
+            </span>
+          )}
+        </div>
 
         {!isLinked(accounts) && (
           <div className="banner">
@@ -176,6 +196,15 @@ export function HomeScreen() {
 
         {showQuick && <QuickPicks section={quickSection} />}
 
+        {home?.ok && (showQuick ? rows : sections).length === 0 && (
+          <section className="shelf" aria-label="Para ti">
+            <div className="shelf-head">
+              <h2>Para ti</h2>
+            </div>
+            <div className="cards">{pages}</div>
+          </section>
+        )}
+
         {(showQuick ? rows : sections).map((section, i) => (
           <section key={`${section.title}-${i}`} className="shelf" aria-label={section.title}>
             <div className="shelf-head">
@@ -183,6 +212,7 @@ export function HomeScreen() {
               <h2>{section.title}</h2>
             </div>
             <div className="cards">
+              {i === 0 && pages}
               {section.items.map((item) => (
                 <Card key={item.id} item={item} />
               ))}
