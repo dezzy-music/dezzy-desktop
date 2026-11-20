@@ -3,6 +3,7 @@ import type { DownloadsState } from '@shared/sections'
 import type { BackgroundResult } from '@shared/desktop'
 import { Icon } from '../components/Icon'
 import { IconSettings } from './IconSettings'
+import { SeekPreview } from '../components/NowPlaying'
 import { formatBytes } from '../components/Section'
 import { PALETTES } from '../lib/palette'
 import { useSettings, type Settings } from '../store/settings'
@@ -67,8 +68,46 @@ const SLIDERS: [Settings['slider'], string][] = [
   ['standard', 'Estándar'],
   ['wavy', 'Ondulado'],
   ['thick', 'Grueso'],
+  ['circular', 'Circular'],
+  ['simple', 'Simple'],
+  ['neon', 'Neón'],
+  ['capsule', 'Cápsula'],
+  ['double', 'Doble línea'],
   ['dots', 'Puntos'],
+  ['waveform', 'Forma de onda'],
+  ['star', 'Estrella fugaz'],
+  ['aurora', 'Aurora'],
 ]
+
+const VIZ: [Settings['vizMode'], string][] = [
+  ['sphere', 'Esfera'],
+  ['galaxy', 'Galaxia'],
+  ['tunnel', 'Túnel'],
+]
+
+/** Reinicia Dezzy para que la barra de tareas y los accesos tomen el icono nuevo. */
+function RelaunchRow() {
+  const [busy, setBusy] = useState(false)
+  return (
+    <div className="set-row">
+      <div className="set-text">
+        <b>Reiniciar aplicación</b>
+        <small>Windows guarda el icono de la barra de tareas al abrir Dezzy; reinicia para ver el que elegiste.</small>
+      </div>
+      <button
+        className="btn tonal"
+        disabled={busy}
+        onClick={() => {
+          setBusy(true)
+          void window.dezzy.desktop.relaunch().catch(() => setBusy(false))
+        }}
+      >
+        <Icon name="restart_alt" />
+        {busy ? 'Reiniciando…' : 'Reiniciar'}
+      </button>
+    </div>
+  )
+}
 
 const ANIMS: [Settings['lyricsAnim'], string][] = [
   ['focus', 'Foco de luz'],
@@ -279,6 +318,7 @@ export function AppearancePanel() {
 
         <h3 className="set-group">Icono</h3>
         <IconSettings />
+        <RelaunchRow />
 
         <h3 className="set-group">Reproductor</h3>
         <div className="set-row column">
@@ -288,12 +328,15 @@ export function AppearancePanel() {
           <div className="slider-picks" role="radiogroup" aria-label="Estilo de control deslizante">
             {SLIDERS.map(([v, label]) => (
               <button key={v} role="radio" aria-checked={s.slider === v} className={`slider-pick${s.slider === v ? ' on' : ''}`} onClick={() => s.set('slider', v)}>
-                <span className={`mini-seek ${v}`} />
+                <SeekPreview style={v} />
                 {label}
               </button>
             ))}
           </div>
         </div>
+        <Row title="Visualizador" sub="Lo que dibuja el visualizador ✨ al ritmo de la canción">
+          <Segmented k="vizMode" label="Modo del visualizador" options={VIZ} />
+        </Row>
         <Switch k="canvas" title="Canvas de Canciones" sub="Vídeo corto de la canción en el panel derecho y en Reproduciendo, si lo tiene" />
         <Switch k="artistCanvas" title="Canvas de Artistas" sub="Cabecera en movimiento en la página del artista" />
         <Switch k="disableBlur" title="Desactivar efectos de desenfoque" sub="Ayuda en ordenadores con gráficos modestos" />
@@ -303,13 +346,7 @@ export function AppearancePanel() {
           <Segmented k="lyricsAlign" label="Posición del texto" options={[['left', 'Izquierda'], ['center', 'Centro'], ['right', 'Derecha']]} />
         </Row>
         <Row title="Estilo de animación de letras" sub="Cómo entra la línea que suena">
-          <select className="select" value={s.lyricsAnim} onChange={(e) => s.set('lyricsAnim', e.target.value as Settings['lyricsAnim'])}>
-            {ANIMS.map(([v, label]) => (
-              <option key={v} value={v}>
-                {label}
-              </option>
-            ))}
-          </select>
+          <Segmented k="lyricsAnim" label="Estilo de animación de letras" options={ANIMS} />
         </Row>
       </div>
 
@@ -338,7 +375,7 @@ export function AppearancePanel() {
               Mezclar
             </span>
           </div>
-          <div className={`mini-seek ${s.slider} big`} />
+          <SeekPreview style={s.slider} big />
           <div className="tp-lyrics" style={{ textAlign: s.lyricsAlign }}>
             <p>no estaría así de perdido</p>
             <p className="now">ahora todo tiene sentido</p>

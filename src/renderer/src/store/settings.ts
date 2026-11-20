@@ -19,7 +19,9 @@ export interface Settings {
   dynamicColor: boolean
   palette: string
   randomPalette: boolean
-  slider: 'standard' | 'wavy' | 'thick' | 'dots'
+  slider: 'standard' | 'wavy' | 'thick' | 'dots' | 'circular' | 'simple' | 'neon' | 'capsule' | 'double' | 'waveform' | 'star' | 'aurora'
+  /** Modo del visualizador ✨; se elige en Apariencia. */
+  vizMode: 'sphere' | 'galaxy' | 'tunnel'
   disableBlur: boolean
   lyricsAlign: 'left' | 'center' | 'right'
   lyricsAnim: 'focus' | 'fade' | 'slide' | 'none'
@@ -63,6 +65,7 @@ const DEFAULTS: Settings = {
   palette: 'Por defecto',
   randomPalette: false,
   slider: 'standard',
+  vizMode: 'sphere',
   disableBlur: false,
   lyricsAlign: 'left',
   lyricsAnim: 'focus',

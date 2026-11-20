@@ -2,24 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import type { Track } from '@shared/music'
 import { getAnalyser, usePlayer } from '../store/player'
 import { Icon } from './Icon'
+import { useSettings, type Settings } from '../store/settings'
 
-type Mode = 'sphere' | 'galaxy' | 'tunnel'
-const MODES: [Mode, string][] = [
-  ['sphere', 'Esfera'],
-  ['galaxy', 'Galaxia'],
-  ['tunnel', 'Túnel'],
-]
-const MODE_KEY = 'dezzy.visualizer.mode'
-
-function readMode(): Mode {
-  try {
-    const v = localStorage.getItem(MODE_KEY)
-    return v === 'galaxy' || v === 'tunnel' ? v : 'sphere'
-  } catch {
-    return 'sphere'
-  }
-}
-
+type Mode = Settings['vizMode']
 type RGB = [number, number, number]
 
 function hexToRgb(hex: string): RGB {
@@ -79,19 +64,11 @@ interface TunnelPt {
 
 /** Visualizador ✨: esfera, galaxia o túnel de partículas al ritmo de la canción. F11 pantalla completa, Esc sale. */
 export function Visualizer({ track, tint, onClose }: { track: Track; tint: string; onClose(): void }) {
-  const [mode, setMode] = useState<Mode>(readMode)
+  const mode: Mode = useSettings((st) => st.vizMode)
   const [chrome, setChrome] = useState(true)
   const canvas = useRef<HTMLCanvasElement>(null)
   const root = useRef<HTMLDivElement>(null)
   const playing = usePlayer((s) => s.status === 'playing')
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(MODE_KEY, mode)
-    } catch {
-      // Sin almacenamiento: vuelve a Esfera.
-    }
-  }, [mode])
 
   // Los controles se esconden tras 2,5 s sin mover el ratón.
   useEffect(() => {
@@ -328,13 +305,7 @@ export function Visualizer({ track, tint, onClose }: { track: Track; tint: strin
     <div ref={root} className={`viz${chrome ? '' : ' calm'}`} role="dialog" aria-label="Visualizador">
       <canvas ref={canvas} aria-hidden="true" />
       <div className="viztop">
-        <span className="svpill" role="tablist" aria-label="Modo del visualizador">
-          {MODES.map(([m, label]) => (
-            <button key={m} role="tab" aria-selected={mode === m} className={mode === m ? 'on' : undefined} onClick={() => setMode(m)}>
-              {label}
-            </button>
-          ))}
-        </span>
+        <span />
         <span className="vizhint">F11 pantalla completa · Esc salir</span>
         <button className="dzib" aria-label="Cerrar visualizador" onClick={onClose}>
           <Icon name="close" />

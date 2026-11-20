@@ -6,7 +6,7 @@ import { currentTrack, usePlayer } from '../store/player'
 import { settings, useSettings, type Settings } from '../store/settings'
 
 export const PALETTES: [string, string][] = [
-  ['Por defecto', '#ED5564'], ['Azul Océano', '#4A90D9'], ['Ártico', '#00BFFF'], ['Medianoche', '#2C3E50'],
+  ['Por defecto', '#ED5564'], ['Blanco total', '#FFFFFF'], ['Spotify', '#1DB954'], ['Azul Océano', '#4A90D9'], ['Ártico', '#00BFFF'], ['Medianoche', '#2C3E50'],
   ['Azul Cielo', '#87CEEB'], ['Cobalto', '#0047AB'], ['Eléctrico', '#7DF9FF'], ['Esmeralda', '#2ECC71'],
   ['Ola Verde Azulada', '#1ABC9C'], ['Bosque', '#228B22'], ['Menta', '#98FF98'], ['Oliva', '#808000'],
   ['Salvia', '#9CAF88'], ['Atardecer', '#E67E22'], ['Dorado', '#F39C12'], ['Ámbar', '#FFBF00'],
@@ -49,6 +49,41 @@ const hsl = (h: number, s: number, l: number) =>
 
 /** Esquema tipo Material 3: tonos fijos por rol, matiz y croma de la semilla. */
 export function schemeFrom(seed: string, dark: boolean, pureBlack: boolean): Record<string, string> {
+  const out = baseScheme(seed, dark, pureBlack)
+  const l0 = hexToHsl(seed)[2]
+  // «Blanco total»: acento blanco puro (negro en tema claro) y grises sin tinte.
+  if (l0 >= 0.97) {
+    const g = (l: number) => hsl(0, 0, l)
+    if (dark)
+      Object.assign(out, {
+        '--primary': '#ffffff', '--on-primary': '#000000', '--primary-container': g(0.3), '--on-primary-container': '#ffffff',
+        '--secondary-container': g(0.17), '--tertiary': g(0.85),
+        '--surface': pureBlack ? '#000' : g(0.015), '--surface-low': g(0.07), '--surface-container': g(0.095),
+        '--surface-high': g(0.12), '--surface-highest': g(0.165), '--on-surface-variant': g(0.75), '--outline': g(0.5), '--outline-variant': g(0.25),
+      })
+    else
+      Object.assign(out, {
+        '--primary': '#000000', '--on-primary': '#ffffff', '--primary-container': g(0.9), '--on-primary-container': '#000000',
+        '--secondary-container': g(0.92), '--on-secondary-container': g(0.1), '--tertiary': g(0.25),
+        '--surface': '#ffffff', '--surface-low': g(0.975), '--surface-container': g(0.96), '--surface-high': g(0.94),
+        '--surface-highest': g(0.92), '--on-surface': g(0.07), '--on-surface-variant': g(0.32), '--outline': g(0.55), '--outline-variant': g(0.85),
+      })
+  }
+  // Spotify: su verde exacto y los grises neutros de su app.
+  if (seed.toUpperCase() === '#1DB954') {
+    if (dark)
+      Object.assign(out, {
+        '--primary': '#1ED760', '--on-primary': '#000000', '--primary-container': '#1DB954', '--on-primary-container': '#000000',
+        '--secondary-container': '#2a2a2a', '--surface': pureBlack ? '#000' : '#000000', '--surface-low': '#121212',
+        '--surface-container': '#181818', '--surface-high': '#1f1f1f', '--surface-highest': '#2a2a2a',
+        '--on-surface-variant': '#b3b3b3', '--outline': '#727272', '--outline-variant': '#333333',
+      })
+    else Object.assign(out, { '--primary': '#1DB954', '--on-primary': '#000000' })
+  }
+  return out
+}
+
+function baseScheme(seed: string, dark: boolean, pureBlack: boolean): Record<string, string> {
   const [h, s0] = hexToHsl(seed)
   // Las semillas grises (Plateado, Grafito…) se quedan casi neutras.
   const s = Math.max(s0, 0.08)

@@ -5,7 +5,7 @@ import { openArtistByName } from '../lib/open'
 import { dominantColor } from '../lib/palette'
 import { useLikes, useLiked } from '../store/likes'
 import { audioTime, currentTrack, formatTime, usePlayer } from '../store/player'
-import { useSettings } from '../store/settings'
+import { useSettings, type Settings } from '../store/settings'
 import { useUi } from '../store/ui'
 import { Icon } from './Icon'
 import { playerToolsMenu, trackMenu, useMenu } from './Menu'
@@ -239,8 +239,47 @@ export function PlayerOverlays() {
   )
 }
 
-/** Barra de progreso con el estilo elegido en Apariencia (Estándar, Ondulado, Grueso o Puntos). */
-export function Seek({ position, duration, onSeek, disabled }: { position: number; duration: number; onSeek(s: number): void; disabled?: boolean }) {
+/** Lo que se ve de la barra de progreso: los mismos estilos que la app de Android. */
+function SeekArt({ style }: { style: Settings['slider'] }) {
+  return (
+    <>
+      <div className="seek-rest" />
+      <div className="seek-fill">
+        {(style === 'wavy' || style === 'circular') && (
+          <svg viewBox="0 0 2000 16" preserveAspectRatio="xMinYMid slice" aria-hidden="true">
+            <path d={style === 'wavy' ? WAVE : WAVE_SOFT} />
+          </svg>
+        )}
+      </div>
+      <div className="seek-thumb" />
+    </>
+  )
+}
+
+/** Muestra fija de un estilo (Apariencia y vista previa del tema). */
+export function SeekPreview({ style, big }: { style: Settings['slider']; big?: boolean }) {
+  return (
+    <span className={`seek2 seek-preview moving${big ? ' big' : ''}`} data-style={style} style={{ '--pct': '45%' } as CSSProperties} aria-hidden="true">
+      <SeekArt style={style} />
+    </span>
+  )
+}
+
+/** Barra de progreso con el estilo elegido en Apariencia. */
+export function Seek({
+  position,
+  duration,
+  onSeek,
+  disabled,
+  live,
+}: {
+  position: number
+  duration: number
+  onSeek(s: number): void
+  disabled?: boolean
+  /** Busca mientras se arrastra (la barra de abajo). */
+  live?: boolean
+}) {
   const style = useSettings((s) => s.slider)
   const playing = usePlayer((s) => s.status === 'playing')
   const [scrub, setScrub] = useState<number | null>(null)
@@ -252,15 +291,7 @@ export function Seek({ position, duration, onSeek, disabled }: { position: numbe
   }
   return (
     <div className={`seek2${playing ? ' moving' : ''}`} data-style={style} style={{ '--pct': `${pct}%` } as CSSProperties}>
-      <div className="seek-rest" />
-      <div className="seek-fill">
-        {style === 'wavy' && (
-          <svg viewBox="0 0 2000 16" preserveAspectRatio="xMinYMid slice" aria-hidden="true">
-            <path d={WAVE} />
-          </svg>
-        )}
-      </div>
-      <div className="seek-thumb" />
+      <SeekArt style={style} />
       <input
         type="range"
         min={0}
@@ -270,7 +301,7 @@ export function Seek({ position, duration, onSeek, disabled }: { position: numbe
         disabled={disabled}
         aria-label="Posición"
         aria-valuetext={`${formatTime(value)} de ${formatTime(duration)}`}
-        onChange={(e) => setScrub(Number(e.target.value))}
+        onChange={(e) => (live ? onSeek(Number(e.target.value)) : setScrub(Number(e.target.value)))}
         onPointerUp={commit}
         onKeyUp={commit}
         onBlur={commit}
@@ -282,6 +313,12 @@ export function Seek({ position, duration, onSeek, disabled }: { position: numbe
 const WAVE = (() => {
   let d = 'M0 8'
   for (let x = 0; x < 2000; x += 20) d += ` Q${x + 5} 2 ${x + 10} 8 T${x + 20} 8`
+  return d
+})()
+
+const WAVE_SOFT = (() => {
+  let d = 'M0 8'
+  for (let x = 0; x < 2000; x += 24) d += ` Q${x + 6} 5 ${x + 12} 8 T${x + 24} 8`
   return d
 })()
 

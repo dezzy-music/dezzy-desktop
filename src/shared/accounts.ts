@@ -206,6 +206,8 @@ export interface DezzyApi {
     get(): Promise<DesktopState>
     setPrefs(patch: Partial<DesktopPrefs>): Promise<DesktopState>
     resetShortcuts(): Promise<DesktopState>
+    /** Cierra y vuelve a abrir Dezzy. */
+    relaunch(): Promise<void>
     icons(icons: Partial<DesktopIcons>): void
     /** Lo que suena; `leader` = este ordenador manda (sólo él hace scrobble). */
     nowPlaying(info: NowPlayingInfo, leader: boolean): void

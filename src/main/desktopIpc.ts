@@ -1,5 +1,5 @@
 /** IPC de Windows (bandeja, barra de tareas, atajos), integraciones y «Acerca de». */
-import { ipcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { app, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import type { DesktopIcons, DesktopPrefs, NowPlayingInfo } from '@shared/desktop'
 import { cleanTrack } from './sectionsIpc'
 import * as desktop from './desktop'
@@ -25,6 +25,12 @@ export function registerDesktopIpc(allowed: (event: IpcMainInvokeEvent | IpcMain
     typeof url === 'string' && url.length < 4000 ? appearance.backgroundFromUrl(url) : { ok: false, error: 'Esa URL no es válida.' },
   )
   handle('appearance:clear', () => appearance.clearBackground())
+
+  // Reinicia la app (p. ej. para que la barra de tareas tome el icono nuevo).
+  handle('app:relaunch', () => {
+    app.relaunch()
+    app.exit(0)
+  })
 
   // Windows
   handle('desktop:get', () => desktop.desktopState())

@@ -2843,3 +2843,45 @@ button.lib-shortcut {
 .dzend .range.volume {
   width: 120px;
 }
+
+/* ── Barras de progreso: los 12 estilos de la app de Android ── */
+.progress .seek2 { flex: 1; --fg: var(--on-surface); --bg: color-mix(in srgb, var(--on-surface) 22%, transparent); }
+.progress .seek2:hover { --fg: var(--primary); }
+.progress .seek2:not(:hover):not([data-style='neon']):not([data-style='star']):not([data-style='aurora']) .seek-thumb { opacity: 0; }
+.seek-preview { display: block; width: 100%; height: 22px; --fg: var(--primary); --bg: var(--surface-highest); pointer-events: none; }
+.seek-preview.big { height: 26px; }
+.slider-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); grid-auto-rows: auto; align-content: start; align-items: start; gap: 8px; }
+.slider-picks .slider-pick { height: auto; min-height: 0; }
+.seek2[data-style='circular'] .seek-fill { height: 16px; background: none; border-radius: 0; }
+.seek2[data-style='circular'] .seek-fill svg { position: absolute; left: 0; top: 0; height: 16px; width: 2000px; }
+.seek2[data-style='circular'] .seek-fill path { fill: none; stroke: var(--fg); stroke-width: 5; stroke-linecap: round; }
+.seek2[data-style='circular'] .seek-rest { height: 6px; border-radius: 3px; }
+.seek2.moving[data-style='circular'] .seek-fill svg { animation: wave24 1.2s linear infinite; }
+@keyframes wave24 { to { transform: translateX(-24px); } }
+.seek2[data-style='simple'] .seek-rest, .seek2[data-style='simple'] .seek-fill { height: 3px; }
+.seek2[data-style='simple'] .seek-thumb { display: none; }
+.seek2[data-style='neon'] .seek-fill { height: 4px; overflow: visible; box-shadow: 0 0 6px var(--fg), 0 0 14px var(--fg); }
+.seek2[data-style='neon'] .seek-thumb { width: 10px; height: 10px; margin: -5px 0 0 -5px; box-shadow: 0 0 8px 2px var(--fg); }
+.seek2.moving[data-style='neon'] .seek-fill { animation: neon 1.3s ease-in-out infinite alternate; }
+@keyframes neon { from { box-shadow: 0 0 3px var(--fg), 0 0 6px var(--fg); } to { box-shadow: 0 0 8px var(--fg), 0 0 18px var(--fg); } }
+.seek2[data-style='capsule'] .seek-rest, .seek2[data-style='capsule'] .seek-fill { height: 12px; border-radius: 6px; }
+.seek2[data-style='capsule'] .seek-thumb { width: 8px; height: 18px; margin: -9px 0 0 -4px; border-radius: 4px; box-shadow: 0 0 0 2px rgb(0 0 0 / 0.25); }
+.seek2[data-style='double'] .seek-rest, .seek2[data-style='double'] .seek-fill { height: 8px; border-radius: 0; }
+.seek2[data-style='double'] .seek-rest { background: linear-gradient(var(--bg), var(--bg)) 0 0 / 100% 2px no-repeat, linear-gradient(var(--bg), var(--bg)) 0 100% / 100% 2px no-repeat; }
+.seek2[data-style='double'] .seek-fill { background: linear-gradient(var(--fg), var(--fg)) 0 0 / 100% 2px no-repeat, linear-gradient(var(--fg), var(--fg)) 0 100% / 100% 2px no-repeat; }
+.seek2[data-style='double'] .seek-thumb { width: 4px; height: 16px; margin: -8px 0 0 -2px; border-radius: 2px; }
+.seek2[data-style='waveform'] .seek-rest, .seek2[data-style='waveform'] .seek-fill { height: 22px; border-radius: 0; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='22'%3E%3Crect fill='black' x='0' y='0.0' width='3' height='22' rx='1.5'/%3E%3Crect fill='black' x='5' y='5.0' width='3' height='12' rx='1.5'/%3E%3Crect fill='black' x='10' y='4.0' width='3' height='14' rx='1.5'/%3E%3Crect fill='black' x='15' y='8.0' width='3' height='6' rx='1.5'/%3E%3Crect fill='black' x='20' y='6.5' width='3' height='9' rx='1.5'/%3E%3Crect fill='black' x='25' y='6.5' width='3' height='9' rx='1.5'/%3E%3Crect fill='black' x='30' y='0.0' width='3' height='22' rx='1.5'/%3E%3Crect fill='black' x='35' y='8.0' width='3' height='6' rx='1.5'/%3E%3Crect fill='black' x='40' y='3.5' width='3' height='15' rx='1.5'/%3E%3Crect fill='black' x='45' y='8.0' width='3' height='6' rx='1.5'/%3E%3Crect fill='black' x='50' y='6.5' width='3' height='9' rx='1.5'/%3E%3Crect fill='black' x='55' y='4.0' width='3' height='14' rx='1.5'/%3E%3Crect fill='black' x='60' y='4.0' width='3' height='14' rx='1.5'/%3E%3Crect fill='black' x='65' y='6.5' width='3' height='9' rx='1.5'/%3E%3Crect fill='black' x='70' y='3.5' width='3' height='15' rx='1.5'/%3E%3Crect fill='black' x='75' y='6.5' width='3' height='9' rx='1.5'/%3E%3Crect fill='black' x='80' y='4.0' width='3' height='14' rx='1.5'/%3E%3Crect fill='black' x='85' y='8.0' width='3' height='6' rx='1.5'/%3E%3Crect fill='black' x='90' y='6.5' width='3' height='9' rx='1.5'/%3E%3Crect fill='black' x='95' y='3.5' width='3' height='15' rx='1.5'/%3E%3C/svg%3E") 0 50% / 100px 22px repeat-x; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='22'%3E%3Crect fill='black' x='0' y='0.0' width='3' height='22' rx='1.5'/%3E%3Crect fill='black' x='5' y='5.0' width='3' height='12' rx='1.5'/%3E%3Crect fill='black' x='10' y='4.0' width='3' height='14' rx='1.5'/%3E%3Crect fill='black' x='15' y='8.0' width='3' height='6' rx='1.5'/%3E%3Crect fill='black' x='20' y='6.5' width='3' height='9' rx='1.5'/%3E%3Crect fill='black' x='25' y='6.5' width='3' height='9' rx='1.5'/%3E%3Crect fill='black' x='30' y='0.0' width='3' height='22' rx='1.5'/%3E%3Crect fill='black' x='35' y='8.0' width='3' height='6' rx='1.5'/%3E%3Crect fill='black' x='40' y='3.5' width='3' height='15' rx='1.5'/%3E%3Crect fill='black' x='45' y='8.0' width='3' height='6' rx='1.5'/%3E%3Crect fill='black' x='50' y='6.5' width='3' height='9' rx='1.5'/%3E%3Crect fill='black' x='55' y='4.0' width='3' height='14' rx='1.5'/%3E%3Crect fill='black' x='60' y='4.0' width='3' height='14' rx='1.5'/%3E%3Crect fill='black' x='65' y='6.5' width='3' height='9' rx='1.5'/%3E%3Crect fill='black' x='70' y='3.5' width='3' height='15' rx='1.5'/%3E%3Crect fill='black' x='75' y='6.5' width='3' height='9' rx='1.5'/%3E%3Crect fill='black' x='80' y='4.0' width='3' height='14' rx='1.5'/%3E%3Crect fill='black' x='85' y='8.0' width='3' height='6' rx='1.5'/%3E%3Crect fill='black' x='90' y='6.5' width='3' height='9' rx='1.5'/%3E%3Crect fill='black' x='95' y='3.5' width='3' height='15' rx='1.5'/%3E%3C/svg%3E") 0 50% / 100px 22px repeat-x; }
+.seek2[data-style='waveform'] .seek-thumb { display: none; }
+.seek2[data-style='star'] .seek-rest { height: 10px; border-radius: 0; background: radial-gradient(circle, var(--bg) 1px, transparent 1.5px) 0 0 / 13px 10px, radial-gradient(circle, var(--bg) 0.8px, transparent 1.3px) 6px 5px / 17px 10px; }
+.seek2.moving[data-style='star'] .seek-rest { animation: twinkle 2.4s ease-in-out infinite alternate; }
+@keyframes twinkle { from { opacity: 0.45; } to { opacity: 1; } }
+.seek2[data-style='star'] .seek-fill { height: 3px; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--fg) 55%, transparent) 65%, var(--fg)); }
+.seek2[data-style='star'] .seek-thumb { width: 8px; height: 8px; margin: -4px 0 0 -4px; box-shadow: 0 0 6px 2px var(--fg), 0 0 16px 4px color-mix(in srgb, var(--fg) 50%, transparent); }
+.seek2[data-style='aurora'] .seek-fill { height: 8px; border-radius: 4px; overflow: visible; background: linear-gradient(90deg, var(--fg), color-mix(in oklab, var(--fg) 45%, #3ee7c5), color-mix(in oklab, var(--fg) 45%, #a97bff), var(--fg)) 0 0 / 200% 100%; box-shadow: 0 0 12px color-mix(in srgb, var(--fg) 60%, transparent); filter: saturate(1.2); }
+.seek2.moving[data-style='aurora'] .seek-fill { animation: aurora 6s linear infinite; }
+@keyframes aurora { to { background-position: -200% 0; } }
+.seek2[data-style='aurora'] .seek-rest { height: 6px; border-radius: 3px; }
+.seek2[data-style='aurora'] .seek-thumb { display: none; }
+@media (prefers-reduced-motion: reduce) { .seek2 * { animation: none !important; } }
+/* Las opciones de los desplegables, legibles en tema oscuro. */
+select option { background: var(--surface-container); color: var(--on-surface); }

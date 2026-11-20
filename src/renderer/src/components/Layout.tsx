@@ -10,6 +10,7 @@ import { Icon } from './Icon'
 import { AppIcon } from './AppIcon'
 import { DevicesButton } from './DevicesPanel'
 import { playerToolsMenu, useMenu } from './Menu'
+import { Seek } from './NowPlaying'
 import { openArtistByName, openItem } from '../lib/open'
 
 /** Franja superior arrastrable; los botones de ventana los pinta el sistema encima. */
@@ -437,15 +438,7 @@ export function PlayerBar() {
         </div>
         <div className="progress">
           <span>{formatTime(p.position)}</span>
-          <Range
-            className="seek"
-            value={p.position}
-            max={duration}
-            disabled={!has || !duration}
-            label="Posición"
-            valueText={`${formatTime(p.position)} de ${formatTime(duration)}`}
-            onChange={p.seek}
-          />
+          <Seek position={p.position} duration={duration} onSeek={p.seek} disabled={!has || !duration} />
           <span>{formatTime(duration)}</span>
         </div>
       </div>

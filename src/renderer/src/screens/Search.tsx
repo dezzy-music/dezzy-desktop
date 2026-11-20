@@ -19,7 +19,21 @@ const KINDS: { id: Kind; label: string }[] = [
 ]
 
 /** Géneros de reserva si YouTube Music no da sus filtros de ánimo (sin cuenta o sin red). */
-const FALLBACK_GENRES = ['Pop', 'Urbano latino', 'Rock', 'Relax', 'Para entrenar', 'Fiesta', 'Concentración', 'Romance', 'Hip-hop', 'Electrónica']
+/** Géneros, épocas y momentos que se buscan al pulsarlos (detrás de los de YouTube Music). */
+const MORE_GENRES = [
+  'Pop', 'Urbano latino', 'Reguetón', 'Rock', 'Hip-hop', 'Rap', 'Trap', 'R&B',
+  'Electrónica', 'House', 'Techno', 'Dance', 'Indie', 'Alternativa', 'Metal', 'Punk',
+  'Jazz', 'Blues', 'Soul', 'Funk', 'Disco', 'Clásica', 'Bandas sonoras', 'Lo-fi',
+  'Relax', 'Concentración', 'Para dormir', 'Para entrenar', 'Fiesta', 'Romance', 'Desamor', 'Tristeza',
+  'Felicidad', 'Chill', 'En el coche', 'Para cocinar', 'Gaming', 'Anime', 'K-pop', 'J-pop',
+  'Latino', 'Salsa', 'Bachata', 'Merengue', 'Cumbia', 'Regional mexicano', 'Corridos', 'Banda',
+  'Mariachi', 'Flamenco', 'Pop en español', 'Rock en español', 'Baladas', 'Bolero', 'Tango', 'Bossa nova',
+  'Samba', 'Afrobeats', 'Amapiano', 'Dancehall', 'Reggae', 'Country', 'Folk', 'Gospel',
+  'Cristiana', 'Infantil', 'Navidad', 'Años 60', 'Años 70', 'Años 80', 'Años 90', 'Años 2000',
+  'Años 2010', 'Éxitos de hoy', 'Virales', 'Acústico', 'Instrumental', 'Piano', 'Ópera', 'Drum and bass',
+  'Dubstep', 'Synthwave', 'Phonk', 'Grunge', 'Emo', 'Ska', 'Trova', 'Cantautores',
+  'Podcasts', 'Meditación', 'Yoga', 'Estudiar', 'Mañanas', 'Noche', 'Verano', 'Lluvia',
+]
 
 function Shelf({ title, items, onMore }: { title: string; items: MusicItem[]; onMore?: () => void }) {
   if (!items.length) return null
@@ -148,8 +162,10 @@ function Explore() {
     }
   }, [])
 
-  const fromYt = !!genres?.length
-  const list = fromYt ? (genres ?? []) : FALLBACK_GENRES
+  const yt = genres ?? []
+  const plain = (g: string) => g.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+  const known = new Set(yt.map(plain))
+  const list: [string, boolean][] = [...yt.map((g): [string, boolean] => [g, true]), ...MORE_GENRES.filter((g) => !known.has(plain(g))).map((g): [string, boolean] => [g, false])]
   return (
     <section className="shelf" aria-label="Explorar todo">
       <div className="shelf-head">
@@ -158,7 +174,7 @@ function Explore() {
       <div className="explore-grid">
         {genres === null
           ? Array.from({ length: 10 }, (_, k) => <span key={k} className="explore-tile skeleton" aria-hidden="true" />)
-          : list.map((name, i) => (
+          : list.map(([name, fromYt], i) => (
               <button
                 key={name}
                 className="explore-tile"

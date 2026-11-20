@@ -155,6 +155,7 @@ const api: DezzyApi = {
     get: () => ipcRenderer.invoke('desktop:get'),
     setPrefs: (patch) => ipcRenderer.invoke('desktop:setPrefs', patch),
     resetShortcuts: () => ipcRenderer.invoke('desktop:resetShortcuts'),
+    relaunch: () => ipcRenderer.invoke('app:relaunch'),
     icons: (icons) => ipcRenderer.send('desktop:icons', icons),
     nowPlaying: (info, leader) => ipcRenderer.send('desktop:nowPlaying', info, leader),
     onCommand: (listener) => on('desktop:command', listener),
