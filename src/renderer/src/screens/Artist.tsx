@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ArtistResult } from '@shared/music'
 import { Card } from '../components/Card'
+import { CanvasVideo } from '../components/Canvas'
 import { Icon } from '../components/Icon'
 import { TopBar } from '../components/Layout'
 import { StateBox } from '../components/Section'
@@ -69,6 +70,7 @@ export function ArtistScreen() {
       <div className="scroll artist">
         <header className="artist-hero">
           {photo && <img className="artist-photo" src={photo} alt="" referrerPolicy="no-referrer" />}
+          {ok?.songs[0] && <CanvasVideo track={ok.songs[0]} quality={480} className="artist-photo" always setting="artistCanvas" />}
           <div className="artist-shade" />
           <div className="artist-info">
             <span className="tag">Artista</span>

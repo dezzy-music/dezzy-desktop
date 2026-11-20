@@ -269,7 +269,7 @@ export function AppearancePanel() {
           </div>
         </div>
         <Switch k="canvas" title="Canvas de Canciones" sub="Vídeo corto de la canción en el panel derecho y en Reproduciendo, si lo tiene" />
-        <Switch k="disableBlur" title="Canvas de Artistas" sub="Cabecera en movimiento en la página del artista" soon />
+        <Switch k="artistCanvas" title="Canvas de Artistas" sub="Cabecera en movimiento en la página del artista" />
         <Switch k="disableBlur" title="Desactivar efectos de desenfoque" sub="Ayuda en ordenadores con gráficos modestos" />
 
         <h3 className="set-group">Letras</h3>

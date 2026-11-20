@@ -95,6 +95,8 @@
 .artist > section, .artist > .artist-top, .artist > .state-box { margin-left: 24px; margin-right: 24px; }
 .artist-hero { position: relative; height: 340px; display: flex; align-items: flex-end; overflow: hidden; margin-bottom: 18px; }
 .artist-photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 25%; }
+/* Canvas de artista: muchos videoclips traen franjas negras de cine; un poco de zoom las saca del cuadro. */
+.artist-hero video.artist-photo { transform: scale(1.32); object-position: center; }
 .artist-shade {
   position: absolute; inset: 0;
   background: linear-gradient(180deg, rgb(0 0 0 / 0.1), rgb(0 0 0 / 0.15) 40%, color-mix(in srgb, var(--surface-low) 92%, transparent) 92%, var(--surface-low));
@@ -105,6 +107,10 @@
 .artist-info small { font-size: 14px; opacity: 0.85; }
 .artist-actions { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
 .artist-info .btn.outlined { color: #fff; border-color: rgb(255 255 255 / 0.5); }
+/* Con tema claro la foto se funde en blanco: el texto de abajo va en el color del tema. */
+[data-theme='light'] .artist-info { color: var(--on-surface); }
+[data-theme='light'] .artist-info h1 { text-shadow: 0 1px 14px rgb(255 255 255 / 0.5); }
+[data-theme='light'] .artist-info .btn.outlined { color: var(--on-surface); border-color: var(--outline); }
 .artist-loading { display: grid; place-items: center; padding: 48px; }
 .artist-top { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(260px, 1fr); gap: 24px; align-items: start; }
 .artist-top.solo { grid-template-columns: 1fr; }
@@ -464,7 +470,11 @@ html.mini-root, html.mini-root body, html.mini-root #root { background: transpar
   position: relative; aspect-ratio: 16 / 10; background: var(--surface-high); display: grid; place-items: center; color: var(--on-surface-variant);
 }
 .now-artist-img img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.now-artist-img small { position: absolute; left: 12px; top: 10px; font-weight: 700; color: #fff; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6); }
+/* Misma píldora que «Canvas»: legible sobre fotos claras en ambos temas. */
+.now-artist-img small {
+  position: absolute; left: 10px; top: 10px; font-size: 11px; font-weight: 700; padding: 2px 8px;
+  border-radius: 10px; background: rgba(0, 0, 0, 0.45); color: #fff;
+}
 .now-artist-text { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 .now-artist-text b { font-size: 16px; }
 .now-artist-text small { color: var(--on-surface-variant); }

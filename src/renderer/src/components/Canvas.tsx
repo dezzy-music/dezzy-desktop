@@ -11,9 +11,26 @@ const LOOP = 8
  * Canvas: un trozo corto del videoclip, sin sonido, que se repite mientras suena la canción.
  * Empieza hacia el 35 % (suele ser el estribillo). Sin videoclip o con Canvas apagado no pinta nada.
  */
-export function CanvasVideo({ track, quality, className, onReady }: { track: Track; quality: number; className?: string; onReady?(ready: boolean): void }) {
-  const enabled = useSettings((s) => s.canvas)
-  const playing = usePlayer((s) => s.status === 'playing')
+export function CanvasVideo({
+  track,
+  quality,
+  className,
+  onReady,
+  always = false,
+  setting = 'canvas',
+}: {
+  track: Track
+  quality: number
+  className?: string
+  onReady?(ready: boolean): void
+  /** Se mueve aunque no suene nada (cabecera del artista). */
+  always?: boolean
+  /** Ajuste que lo enciende. */
+  setting?: 'canvas' | 'artistCanvas'
+}) {
+  const enabled = useSettings((s) => s[setting])
+  const playerPlaying = usePlayer((s) => s.status === 'playing')
+  const playing = always || playerPlaying
   const [id, setId] = useState<string | null>(null)
   const [ready, setReady] = useState(false)
   const video = useRef<HTMLVideoElement>(null)

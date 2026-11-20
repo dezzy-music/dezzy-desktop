@@ -13,6 +13,8 @@ export interface Settings {
   dzOpacity: number
   /** Video corto de la canción en el panel derecho y en Reproduciendo. */
   canvas: boolean
+  /** Cabecera en movimiento en la página del artista (videoclip de su canción más popular). */
+  artistCanvas: boolean
   pureBlack: boolean
   dynamicColor: boolean
   palette: string
@@ -55,6 +57,7 @@ const DEFAULTS: Settings = {
   dzBlur: 28,
   dzOpacity: 42,
   canvas: true,
+  artistCanvas: true,
   pureBlack: false,
   dynamicColor: false,
   palette: 'Por defecto',
