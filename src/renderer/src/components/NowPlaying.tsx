@@ -13,6 +13,7 @@ import { trackMenu, useMenu } from './Menu'
 import { ShareSheet, type ShareKind } from './ShareSheet'
 import { VideoPane } from './VideoPane'
 import { Visualizer } from './Visualizer'
+import { DevicesButton } from './DevicesPanel'
 
 const SCALE_KEY = 'dezzy.lyrics.scale'
 
@@ -127,9 +128,12 @@ export function NowPlaying() {
               <Icon name="auto_awesome" />
             </button>
           </div>
-          <button className="dzib" aria-label="Mini reproductor" title="Mini reproductor (M)" onClick={openMini}>
-            <Icon name="open_in_new" />
-          </button>
+          <span className="dztop-end">
+            <DevicesButton variant="top" />
+            <button className="dzib" aria-label="Mini reproductor" title="Mini reproductor (M)" onClick={openMini}>
+              <Icon name="open_in_new" />
+            </button>
+          </span>
         </div>
 
         <div className={`dzmain${showLyrics ? '' : ' solo'}${mode === 'video' ? ' video' : ''}`}>

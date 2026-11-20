@@ -1,3 +1,4 @@
+import type { CastApi } from './cast'
 import type { ConnectApi } from './connect'
 import type { AboutInfo, BackgroundResult, DesktopCommand, DesktopIcons, DesktopPrefs, DesktopState, IntegrationsState, NowPlayingInfo, ReleaseNote } from './desktop'
 import type { ArtistResult, AudioQuality, CollectionResult, HomeResult, LibraryResult, LyricsResult, MusicItem, SearchResult, StreamInfo, Track } from './music'
@@ -200,6 +201,7 @@ export interface DezzyApi {
   }
   openExternal(url: string): Promise<void>
   connect: ConnectApi
+  cast: CastApi
   desktop: {
     get(): Promise<DesktopState>
     setPrefs(patch: Partial<DesktopPrefs>): Promise<DesktopState>

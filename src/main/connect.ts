@@ -46,7 +46,9 @@ const MAX_DEVICES = 20
 const ID_RE = /^[0-9a-f]{16}$/
 const HEX64 = /^[0-9a-f]{64}$/
 const NONCE_RE = /^[0-9a-f]{32}$/
-const FORWARDED = new Set(['take', 'state', 'cmd', 'stop', 'drift', 'offset'])
+const FORWARDED = new Set(['take', 'state', 'cmd', 'stop', 'drift', 'offset', 'ctrl'])
+/** Conexiones abiertas a la vez (4 dispositivos con este). */
+const MAX_LINKS = 3
 
 interface Known {
   id: string
@@ -88,7 +90,8 @@ let auth: Buffer | null = null
 let udp: dgram.Socket | null = null
 let server: net.Server | null = null
 let tcpPort = 0
-let peer: Peer | null = null
+/** Conexiones abiertas, por id del otro. */
+const links = new Map<string, Peer>()
 let pending = 0
 let lastError: string | null = null
 let searchUntil = 0
@@ -154,7 +157,7 @@ function applyKey(hex: string | null): void {
 
 /** Llega al vincular el móvil (o null al desvincular). */
 export function setConnectKey(hex: string | null): void {
-  if (peer) closePeer(peer, true)
+  for (const p of [...links.values()]) closePeer(p, true)
   applyKey(hex)
   try {
     if (disc && hex && safeStorage.isEncryptionAvailable()) writeFileSync(keyFile(), safeStorage.encryptString(hex))
@@ -184,14 +187,16 @@ function isAvailable(id: string): boolean {
 
 export function connectState(): ConnectState {
   const s = store.read()
-  const live = peer && peer.key && !peer.closed ? peer : null
+  const live = [...links.values()].filter((p) => p.key && !p.closed)
+  const peers = live.map((p) => ({ id: p.id, name: p.name, kind: p.kind, incoming: p.incoming, rtt: p.rtt }))
   return {
     ready: disc !== null,
     searching: Date.now() < searchUntil,
     self: { id: s.id, name: deviceName() },
-    devices: s.devices.map((d) => ({ ...d, available: isAvailable(d.id), connected: live?.id === d.id })),
-    peer: live ? { id: live.id, name: live.name, kind: live.kind, incoming: live.incoming } : null,
-    rtt: live?.rtt ?? null,
+    devices: s.devices.map((d) => ({ ...d, available: isAvailable(d.id), connected: live.some((p) => p.id === d.id) })),
+    peers,
+    peer: peers[0] ?? null,
+    rtt: peers[0]?.rtt ?? null,
     error: lastError,
   }
 }
@@ -379,8 +384,8 @@ function closePeer(p: Peer, bye: boolean): void {
   setTimeout(() => p.sock.destroy(), 500)
   p.onReady?.(false, 'Se cortó la conexión')
   p.onReady = undefined
-  if (peer === p) {
-    peer = null
+  if (links.get(p.id) === p) {
+    links.delete(p.id)
     emitState()
   }
 }
@@ -393,9 +398,11 @@ function drop(p: Peer, message?: string): false {
   return false
 }
 
-function ready(p: Peer): true {
-  if (peer && peer !== p) closePeer(peer, true)
-  peer = p
+function ready(p: Peer): boolean {
+  const old = links.get(p.id)
+  if (old && old !== p) closePeer(old, false)
+  else if (!old && links.size >= MAX_LINKS) return drop(p, 'Ya hay 4 dispositivos conectados')
+  links.set(p.id, p)
   remember({ id: p.id, name: p.name, kind: p.kind })
   const ping = () => {
     if (p.closed) return
@@ -466,10 +473,10 @@ function onSecure(p: Peer, msg: Record<string, unknown>): void {
     closePeer(p, false)
     return
   }
-  if (peer !== p || typeof t !== 'string' || !FORWARDED.has(t)) return
+  if (links.get(p.id) !== p || typeof t !== 'string' || !FORWARDED.has(t)) return
   const pb = msg['pb'] as Record<string, unknown> | undefined
   if (pb && typeof pb['at'] === 'number') pb['at'] = pb['at'] - p.offset
-  onEvent({ type: 'message', message: msg as unknown as ConnectMessage })
+  onEvent({ type: 'message', message: msg as unknown as ConnectMessage, from: p.id, name: p.name })
 }
 
 function onFrame(p: Peer, body: Buffer): boolean {
@@ -544,7 +551,9 @@ function onIncoming(sock: net.Socket): void {
 
 export function open(id: string): Promise<{ ok: true } | { ok: false; message: string }> {
   if (!disc) return Promise.resolve({ ok: false, message: 'Vincula el móvil para usar Dispositivos' })
-  if (peer && peer.id === id && peer.key && !peer.closed) return Promise.resolve({ ok: true })
+  const linked = links.get(id)
+  if (linked?.key && !linked.closed) return Promise.resolve({ ok: true })
+  if (links.size >= MAX_LINKS) return Promise.resolve({ ok: false, message: 'Ya suena en 4 dispositivos, el máximo' })
   const where = seen.get(id)
   if (!where || !isAvailable(id)) return Promise.resolve({ ok: false, message: 'No disponible ahora' })
   return new Promise((resolve) => {
@@ -555,16 +564,20 @@ export function open(id: string): Promise<{ ok: true } | { ok: false; message: s
   })
 }
 
-export function send(message: ConnectMessage): void {
-  if (peer?.key && !peer.closed) sendSecure(peer, message)
+export function send(message: ConnectMessage, to?: string, except?: string): void {
+  for (const p of [...links.values()]) {
+    if (!p.key || p.closed || (to && p.id !== to) || p.id === except) continue
+    sendSecure(p, message)
+  }
 }
 
-export function close(): void {
-  if (peer) closePeer(peer, true)
+export function close(id?: string): void {
+  for (const p of [...links.values()]) if (!id || p.id === id) closePeer(p, true)
 }
 
 export function forget(id: string): void {
-  if (peer?.id === id) closePeer(peer, true)
+  const linked = links.get(id)
+  if (linked) closePeer(linked, true)
   seen.delete(id)
   const s = store.read()
   store.write({ ...s, devices: s.devices.filter((d) => d.id !== id) })
@@ -591,7 +604,7 @@ export function initConnect(listener: (event: ConnectEvent) => void): void {
 }
 
 export function closeConnect(): void {
-  if (peer) closePeer(peer, true)
+  for (const p of [...links.values()]) closePeer(p, true)
   for (const t of [announceTimer, refreshTimer, searchTimer]) if (t) clearTimeout(t)
   udp?.close()
   udp = null

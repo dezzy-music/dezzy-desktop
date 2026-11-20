@@ -13,15 +13,25 @@ export interface ConnectDevice {
   connected: boolean
 }
 
+export interface ConnectPeer {
+  id: string
+  name: string
+  kind: DeviceKind
+  incoming: boolean
+  rtt: number | null
+}
+
 export interface ConnectState {
   /** Este ordenador tiene la clave de grupo (llega al vincular el móvil). */
   ready: boolean
   searching: boolean
   self: { id: string; name: string }
   devices: ConnectDevice[]
-  /** Dispositivo con el que hay conexión abierta. */
-  peer: { id: string; name: string; kind: DeviceKind; incoming: boolean } | null
-  /** Ida y vuelta medida con el dispositivo conectado, en ms. */
+  /** Dispositivos con conexión abierta (hasta 3 a la vez). */
+  peers: ConnectPeer[]
+  /** El primero de `peers` (compatibilidad). */
+  peer: ConnectPeer | null
+  /** Ida y vuelta medida con `peer`, en ms. */
   rtt: number | null
   error: string | null
 }
@@ -48,12 +58,18 @@ export interface ConnectPlayback {
 
 export type ConnectMode = 'there' | 'both'
 
+export type ControlScope = 'all' | 'one'
+
 export type ConnectCommand =
   | { op: 'toggle' | 'next' | 'prev' }
   | { op: 'play' | 'pause' }
   | { op: 'seek'; pos: number }
   | { op: 'vol'; v: number }
   | { op: 'playAt'; index: number }
+  /** Salta a esa canción de la cola si no suena ya. */
+  | { op: 'playTrack'; id: string }
+  /** Sólo pide que el otro mande su estado. */
+  | { op: 'sync' }
   | { op: 'load'; queue: ConnectTrack[]; index: number }
   | { op: 'radio'; track: ConnectTrack }
   | { op: 'queue'; queue: ConnectTrack[]; index: number }
@@ -61,8 +77,9 @@ export type ConnectCommand =
 /** Mensajes entre dispositivos una vez abierta la conexión. */
 export type ConnectMessage =
   /** «Reproduce esto»: allí solo o en los dos a la vez. */
-  | { t: 'take'; mode: ConnectMode; pb: ConnectPlayback }
-  | { t: 'state'; pb: ConnectPlayback }
+  /** `ctl`: si todos pueden controlar («all») o sólo el centro («one»). */
+  | { t: 'take'; mode: ConnectMode; pb: ConnectPlayback; ctl?: ControlScope; offset?: number }
+  | { t: 'state'; pb: ConnectPlayback; ctl?: ControlScope }
   | { t: 'cmd'; cmd: ConnectCommand }
   /** Deja de sonar; la conexión se cierra después. */
   | { t: 'stop' }
@@ -70,16 +87,23 @@ export type ConnectMessage =
   | { t: 'drift'; ms: number; vol: number }
   /** Ajuste manual de sincronía, en ms. */
   | { t: 'offset'; ms: number }
+  /** El centro avisa de quién acaba de tocar la música. */
+  | { t: 'ctrl'; by: string; name: string; op: string }
 
-export type ConnectEvent = { type: 'state'; state: ConnectState } | { type: 'message'; message: ConnectMessage }
+export type ConnectEvent =
+  | { type: 'state'; state: ConnectState }
+  /** `from` y `name`: el dispositivo que lo mandó. */
+  | { type: 'message'; message: ConnectMessage; from: string; name: string }
 
 export interface ConnectApi {
   get(): Promise<ConnectState>
   /** Busca durante unos segundos (al abrir el panel). */
   search(): void
   open(id: string): Promise<{ ok: true } | { ok: false; message: string }>
-  send(message: ConnectMessage): void
-  close(): void
+  /** A todos los conectados, sólo a `to`, o a todos menos `except`. */
+  send(message: ConnectMessage, to?: string, except?: string): void
+  /** Cierra la conexión con `id`, o con todos. */
+  close(id?: string): void
   forget(id: string): void
   onEvent(listener: (event: ConnectEvent) => void): () => void
 }

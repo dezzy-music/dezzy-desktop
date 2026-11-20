@@ -40,7 +40,8 @@
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left;
 }
 .artist-link:hover { color: var(--on-surface); text-decoration: underline; }
-.player-extra button.on { color: var(--primary); }
+.player-extra > button.on,
+.player-extra > .devices-wrap > button.on { color: var(--primary); }
 
 /* ── Menú contextual ── */
 .ctx-menu {

@@ -414,3 +414,159 @@ button.device-main:disabled {
 .connect-strip button:hover {
   background: rgb(0 0 0 / 0.12);
 }
+
+/* Panel abierto desde «Reproduciendo» (arriba): se despliega hacia abajo. */
+.devices-panel.down {
+  top: calc(100% + 10px);
+  bottom: auto;
+  max-height: min(560px, calc(100vh - 120px));
+}
+
+.dztop-end {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dztop .devices-wrap > .dzib.on {
+  background: rgb(255 255 255 / 0.16);
+  color: #fff;
+}
+
+/* Google Cast: «Teles y altavoces» y la franja azul mientras se transmite. */
+.device-block.cast .device-row.current {
+  background: var(--cast-container, #1f3a4d);
+  border-radius: var(--radius-l, 16px);
+}
+
+.device-block.cast .device-row.current .device-icon {
+  background: var(--cast, #9ad1ff);
+  color: var(--on-cast, #0b2233);
+}
+
+.device-block.cast .device-sub {
+  margin-top: 2px;
+}
+
+.connect-strip.cast {
+  background: var(--cast, #9ad1ff);
+  color: var(--on-cast, #0b2233);
+}
+
+/* Control compartido (boceto A): casillas, «Quién puede controlar» y aviso corto. */
+
+.device-check {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  margin: 0 10px 0 4px;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.device-check:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.devices-panel .icon-btn.on {
+  color: var(--primary);
+}
+
+.devices-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 8px 6px;
+  font-size: 12px;
+  color: var(--on-surface-variant);
+}
+
+.devices-control {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 6px 4px 4px;
+  padding: 12px;
+  border-radius: var(--radius-m);
+  background: var(--surface-highest);
+}
+
+.devices-control > span {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.devices-control small {
+  font-size: 12px;
+  color: var(--on-surface-variant);
+}
+
+.devices-control .seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border: 1px solid var(--outline-variant, rgb(255 255 255 / 0.18));
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.devices-control .seg button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--on-surface);
+}
+
+.devices-control .seg button + button {
+  border-left: 1px solid var(--outline-variant, rgb(255 255 255 / 0.18));
+}
+
+.devices-control .seg button.on {
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+
+.connect-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 112px;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(420px, calc(100vw - 32px));
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: var(--inverse-surface, #e6e1e5);
+  color: var(--inverse-on-surface, #1c1b1f);
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+  transform: translateX(-50%);
+  animation: connect-toast-in 0.2s ease-out;
+  pointer-events: none;
+}
+
+.connect-toast span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+@keyframes connect-toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .connect-toast {
+    animation: none;
+  }
+}

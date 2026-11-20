@@ -2,6 +2,7 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import type { DownloadsState } from '@shared/sections'
 import type { BackgroundResult } from '@shared/desktop'
 import { Icon } from '../components/Icon'
+import { IconSettings } from './IconSettings'
 import { formatBytes } from '../components/Section'
 import { PALETTES } from '../lib/palette'
 import { useSettings, type Settings } from '../store/settings'
@@ -249,6 +250,9 @@ export function AppearancePanel() {
           </div>
         </div>
         <Switch k="randomPalette" title="Tema aleatorio al inicio" sub="Cada vez que abres Dezzy, una paleta distinta" />
+
+        <h3 className="set-group">Icono</h3>
+        <IconSettings />
 
         <h3 className="set-group">Reproductor</h3>
         <div className="set-row column">

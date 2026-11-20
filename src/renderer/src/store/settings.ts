@@ -37,6 +37,11 @@ export interface Settings {
   videoQuality: number
   /** Idioma al que se traduce la letra ('' = sin traducción). */
   translateLang: string
+  /** Icono de la app: forma ('d' = d·play, 'star') y colores #RRGGBB de fondo, figura y acento. */
+  iconShape: string
+  iconBg: string
+  iconFg: string
+  iconAc: string
 }
 
 const KEY = 'dezzy.settings'
@@ -68,6 +73,10 @@ const DEFAULTS: Settings = {
   crossfade: 0,
   videoQuality: 720,
   translateLang: '',
+  iconShape: 'd',
+  iconBg: '#7C3AED',
+  iconFg: '#0B0B10',
+  iconAc: '#34D399',
 }
 
 function read(): Settings {

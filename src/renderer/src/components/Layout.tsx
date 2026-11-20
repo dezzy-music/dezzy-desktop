@@ -7,6 +7,7 @@ import { useUi, type Route } from '../store/ui'
 import { useTogether } from '../store/together'
 import { Avatar } from './Brand'
 import { Icon } from './Icon'
+import { AppIcon } from './AppIcon'
 import { DevicesButton } from './DevicesPanel'
 import { openArtistByName } from '../lib/open'
 
@@ -15,7 +16,7 @@ export function TitleBar({ title = 'Dezzy' }: { title?: string }) {
   const mac = window.dezzy.platform === 'darwin'
   return (
     <header className={`titlebar${mac ? ' mac' : ''}`}>
-      <span className="titlebar-logo" />
+      <AppIcon size={18} corner={0.28} className="titlebar-logo" />
       <span>{title}</span>
     </header>
   )

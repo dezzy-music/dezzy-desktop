@@ -1,11 +1,20 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import type { ConnectDevice, ConnectMode } from '@shared/connect'
-import { describe, rememberedMode, useConnect } from '../store/connect'
+import type { CastDevice, CastKind } from '@shared/cast'
+import { useCast } from '../store/cast'
+import { describe, useConnect } from '../store/connect'
 import { usePlayer } from '../store/player'
 import { useUi } from '../store/ui'
 import { Icon } from './Icon'
 
 const deviceIcon = (kind: string): string => (kind === 'phone' ? 'smartphone' : 'computer')
+
+const castIcon = (kind: CastKind): string => (kind === 'tv' ? 'tv' : kind === 'group' ? 'speaker_group' : 'speaker')
+
+function castLabel(device: CastDevice): string {
+  if (device.kind === 'group') return 'Grupo de altavoces'
+  const kind = device.kind === 'tv' ? 'Tele' : 'Altavoz'
+  return device.model && !/^google cast$/i.test(device.model) ? `${kind} · ${device.model}` : kind
+}
 
 function Slider({
   value,
@@ -41,16 +50,22 @@ function Slider({
   )
 }
 
-/** Botón «Dispositivos» del reproductor con su panel. */
-export function DevicesButton() {
+/**
+ * Botón «Dispositivos» con su panel. `top`: en la barra de «Reproduciendo», con el panel
+ * hacia abajo; por defecto, en la barra del reproductor, hacia arriba.
+ */
+export function DevicesButton({ variant = 'bar' }: { variant?: 'bar' | 'top' } = {}) {
   const [open, setOpen] = useState(false)
   const role = useConnect((s) => s.role)
-  const peer = useConnect((s) => s.conn.peer)
+  const members = useConnect((s) => s.members)
+  const hub = useConnect((s) => s.hub)
+  const castSession = useCast((s) => s.session)
   const wrap = useRef<HTMLSpanElement>(null)
 
   useEffect(() => {
     if (!open) return
-    useConnect.getState().search()
+    if (useConnect.getState().conn.ready) useConnect.getState().search()
+    useCast.getState().search()
     const onDown = (e: MouseEvent) => {
       if (!wrap.current?.contains(e.target as Node)) setOpen(false)
     }
@@ -63,69 +78,74 @@ export function DevicesButton() {
     }
   }, [open])
 
-  const active = Boolean(peer && role)
+  const casting = castSession !== null
+  const others = members.length ? members.map((m) => m.name).join(', ') : (hub?.name ?? null)
+  const active = Boolean(role && others) || casting
+  const label = casting
+    ? `Dispositivos, transmitiendo a ${castSession.name}`
+    : active && others
+      ? `Dispositivos, conectado a ${others}`
+      : 'Conectar a un dispositivo'
+  const on = active || open
   return (
     <span className="devices-wrap" ref={wrap}>
       <button
-        aria-label={active && peer ? `Dispositivos, conectado a ${peer.name}` : 'Conectar a un dispositivo'}
+        aria-label={label}
         aria-expanded={open}
         title="Conectar a un dispositivo"
-        className={active || open ? 'on' : undefined}
+        className={variant === 'top' ? `dzib${on ? ' on' : ''}` : on ? 'on' : undefined}
         onClick={() => setOpen((v) => !v)}
       >
-        <Icon name="devices" size={20} filled={active} />
+        <Icon name={casting ? 'cast_connected' : 'devices'} size={variant === 'top' ? 24 : 20} filled={active} />
       </button>
-      {open && <DevicesPanel onClose={() => setOpen(false)} />}
+      {open && <DevicesPanel down={variant === 'top'} onClose={() => setOpen(false)} />}
     </span>
   )
 }
 
-function DevicesPanel({ onClose }: { onClose(): void }) {
+function DevicesPanel({ onClose, down = false }: { onClose(): void; down?: boolean }) {
   const conn = useConnect((s) => s.conn)
   const role = useConnect((s) => s.role)
+  const members = useConnect((s) => s.members)
+  const hub = useConnect((s) => s.hub)
+  const controlAll = useConnect((s) => s.controlAll)
   const busy = useConnect((s) => s.busy)
   const drift = useConnect((s) => s.drift)
-  const offset = useConnect((s) => s.offset)
-  const peerVolume = useConnect((s) => s.peerVolume)
   const notice = useConnect((s) => s.notice)
   const volume = usePlayer((s) => (s.muted ? 0 : s.volume))
   const openSettings = useUi((s) => s.openSettings)
   const navigate = useUi((s) => s.navigate)
-  const [choosing, setChoosing] = useState<string | null>(null)
-  const [remember, setRemember] = useState(false)
   const [menuFor, setMenuFor] = useState<string | null>(null)
+  const [syncFor, setSyncFor] = useState<string | null>(null)
+  const castSession = useCast((s) => s.session)
+  const castSearching = useCast((s) => s.searching)
+  const castDevices = useCast((s) => s.devices)
+  const castError = useCast((s) => s.error)
+  const casting = castSession !== null
 
-  const peer = conn.peer
-  const others = conn.devices.filter((d) => d.id !== peer?.id)
+  const center = role === 'leader' || role === 'remote'
+  const taken = new Set([...members.map((m) => m.id), ...(hub ? [hub.id] : [])])
+  const others = conn.devices.filter((d) => !taken.has(d.id))
   const available = others.filter((d) => d.available)
   const away = others.filter((d) => !d.available)
-  const both = role === 'leader' || role === 'follower'
-  const playingHere = role !== 'remote'
+  const playingHere = role !== 'remote' && !casting
+  const full = members.length >= 3
   const store = useConnect.getState()
 
-  const pick = (device: ConnectDevice) => {
-    const mode = rememberedMode(device.id)
-    if (mode) void store.connectTo(device.id, mode)
-    else {
-      setChoosing(device.id)
-      setRemember(false)
-    }
-  }
-
-  const go = (id: string, mode: ConnectMode) => {
-    setChoosing(null)
-    void store.connectTo(id, mode, remember)
-  }
-
   let status: string
-  if (!conn.ready) status = 'Falta la clave de tu móvil'
+  if (castSession) {
+    status = castSession.status === 'connecting' ? `Conectando con ${castSession.name}…` : `Transmitiendo a ${castSession.name}`
+  } else if (!conn.ready && castDevices.length) status = castDevices.length === 1 ? '1 tele o altavoz en tu red' : `${castDevices.length} teles y altavoces en tu red`
+  else if (!conn.ready) status = 'Falta la clave de tu móvil'
   else if (conn.error) status = conn.error
-  else if (peer) status = describe(role, peer.name) ?? `Conectado a ${peer.name}`
+  else if (role) status = describe() ?? 'Conectado'
   else if (conn.searching && !available.length) status = 'Buscando en tu red…'
   else status = available.length === 1 ? '1 dispositivo en tu red' : `${available.length} dispositivos en tu red`
 
+  const rttOf = (id: string): number | null => conn.peers.find((p) => p.id === id)?.rtt ?? null
+
   return (
-    <div className="devices-panel" role="dialog" aria-label="Conectar a un dispositivo">
+    <div className={`devices-panel${down ? ' down' : ''}`} role="dialog" aria-label="Conectar a un dispositivo">
       <header className="devices-head">
         <div>
           <h2>Conectar a un dispositivo</h2>
@@ -135,10 +155,13 @@ function DevicesPanel({ onClose }: { onClose(): void }) {
           className="icon-btn"
           aria-label="Buscar de nuevo"
           title="Buscar de nuevo"
-          disabled={!conn.ready || conn.searching}
-          onClick={() => store.search()}
+          disabled={conn.searching || castSearching}
+          onClick={() => {
+            if (conn.ready) store.search()
+            useCast.getState().search()
+          }}
         >
-          <Icon name="refresh" size={20} className={conn.searching ? 'spin' : undefined} />
+          <Icon name="refresh" size={20} className={conn.searching || castSearching ? 'spin' : undefined} />
         </button>
       </header>
 
@@ -172,12 +195,13 @@ function DevicesPanel({ onClose }: { onClose(): void }) {
         </div>
       ) : (
         <>
+          {center && members.length > 0 && <h3 className="devices-section">Suena en</h3>}
           <ul className="devices-list">
             <li className={`device-row${playingHere ? ' current' : ''}`}>
               <button
                 className="device-main"
-                disabled={role !== 'remote'}
-                onClick={() => store.bringHere()}
+                disabled={role !== 'remote' && !casting}
+                onClick={() => (casting ? useCast.getState().bringHere() : store.bringHere())}
               >
                 <span className="device-icon">
                   <Icon name="computer" size={22} filled={playingHere} />
@@ -185,28 +209,42 @@ function DevicesPanel({ onClose }: { onClose(): void }) {
                 <span className="device-text">
                   <b>Este ordenador</b>
                   <small>
-                    {role === 'remote'
+                    {casting
                       ? 'Toca para traer la música aquí'
-                      : role === 'host'
-                        ? `Suena aquí · lo controla ${peer?.name ?? ''}`
-                        : 'Suena aquí'}
+                      : role === 'remote'
+                        ? 'Haces de mando · toca para traer la música aquí'
+                        : role === 'host'
+                          ? `Suena aquí · lo controla ${hub?.name ?? ''}`
+                          : role === 'follower'
+                            ? `Suena a la vez que ${hub?.name ?? ''}`
+                            : 'Suena aquí'}
                   </small>
                 </span>
-                {playingHere && <Icon name="volume_up" size={20} className="device-live" />}
+                {playingHere && !center && <Icon name="volume_up" size={20} className="device-live" />}
               </button>
-              <button
-                className="icon-btn"
-                aria-label="Salida de audio"
-                title="Salida de audio"
-                onClick={() => {
-                  onClose()
-                  openSettings('player')
-                }}
-              >
-                <Icon name="speaker" size={20} />
-              </button>
+              {center && members.length > 0 ? (
+                <input
+                  type="checkbox"
+                  className="device-check"
+                  aria-label="Que suene en este ordenador"
+                  checked={playingHere}
+                  onChange={(e) => store.setHere(e.target.checked)}
+                />
+              ) : (
+                <button
+                  className="icon-btn"
+                  aria-label="Salida de audio"
+                  title="Salida de audio"
+                  onClick={() => {
+                    onClose()
+                    openSettings('player')
+                  }}
+                >
+                  <Icon name="speaker" size={20} />
+                </button>
+              )}
             </li>
-            {both && (
+            {(role === 'leader' || role === 'follower') && (
               <li className="device-sub">
                 <Icon name="volume_down" size={18} />
                 <Slider
@@ -221,135 +259,182 @@ function DevicesPanel({ onClose }: { onClose(): void }) {
               </li>
             )}
 
-            {peer && role && (
-              <>
-                <li className="device-row current peer">
-                  <div className="device-main">
-                    <span className="device-icon">
-                      <Icon name={deviceIcon(peer.kind)} size={22} filled />
-                    </span>
-                    <span className="device-text">
-                      <b>{peer.name}</b>
-                      <small>
-                        {role === 'remote'
-                          ? 'Suena allí · controlas desde aquí'
-                          : role === 'host'
-                            ? 'Te está controlando'
-                            : 'Suena a la vez'}
-                        {conn.rtt !== null && ` · ${conn.rtt} ms`}
-                      </small>
-                    </span>
-                    {role !== 'host' && <Icon name="volume_up" size={20} className="device-live" />}
-                  </div>
-                  <button
-                    className="icon-btn"
-                    aria-label={role === 'host' ? 'Desconectar' : `Dejar de usar ${peer.name}`}
-                    title={role === 'host' ? 'Desconectar' : 'Quitar'}
-                    onClick={() => (role === 'host' ? store.release() : store.dropPeer())}
-                  >
-                    <Icon name="close" size={20} />
-                  </button>
-                </li>
-                {(role === 'remote' || role === 'leader') && (
-                  <li className="device-sub">
-                    <Icon name="volume_down" size={18} />
-                    <Slider
-                      value={role === 'remote' ? volume : (peerVolume ?? 0.8)}
-                      min={0}
-                      max={1}
-                      step={0.01}
-                      label={`Volumen de ${peer.name}`}
-                      valueText={`${Math.round((role === 'remote' ? volume : (peerVolume ?? 0.8)) * 100)} %`}
-                      onChange={(v) =>
-                        role === 'remote' ? usePlayer.getState().setVolume(v) : store.setPeerVolume(v)
-                      }
-                    />
-                  </li>
-                )}
-                {both && (
-                  <li className="devices-sync">
-                    <div className="sync-head">
-                      <span>Sincronía</span>
-                      <span className={`sync-pill${drift !== null && Math.abs(drift) > 40 ? ' warn' : ''}`}>
-                        {drift === null ? 'Midiendo…' : `${drift > 0 ? '+' : ''}${drift} ms`}
-                      </span>
-                    </div>
-                    <label className="sync-adjust">
-                      <span>Ajustar sincronía</span>
-                      <Slider
-                        value={offset}
-                        min={-300}
-                        max={300}
-                        step={10}
-                        label="Ajustar sincronía"
-                        valueText={`${offset} ms`}
-                        onChange={(v) => store.setOffset(v)}
+            {center &&
+              members.map((m) => {
+                const vol = m.volume ?? (m.host ? volume : 0.8)
+                const rtt = rttOf(m.id)
+                return (
+                  <li key={m.id} className="device-block">
+                    <div className="device-row current peer">
+                      <button
+                        className="device-main"
+                        disabled={m.host && members.length === 1}
+                        title={m.host ? undefined : `Que suene sólo en ${m.name}`}
+                        onClick={() => void store.moveTo(m.id)}
+                      >
+                        <span className="device-icon">
+                          <Icon name={deviceIcon(m.kind)} size={22} filled />
+                        </span>
+                        <span className="device-text">
+                          <b>{m.name}</b>
+                          <small>
+                            {m.host
+                              ? 'Suena aquí · lo controlas desde este ordenador'
+                              : m.drift === null
+                                ? 'Suena a la vez · midiendo…'
+                                : `Suena a la vez · ${m.drift > 0 ? '+' : ''}${m.drift} ms`}
+                            {rtt !== null && ` · ${rtt} ms de red`}
+                          </small>
+                        </span>
+                      </button>
+                      {!m.host && (
+                        <button
+                          className={`icon-btn${syncFor === m.id ? ' on' : ''}`}
+                          aria-label={`Ajustar sincronía de ${m.name}`}
+                          title="Ajustar sincronía"
+                          aria-expanded={syncFor === m.id}
+                          onClick={() => setSyncFor(syncFor === m.id ? null : m.id)}
+                        >
+                          <Icon name="sync" size={20} />
+                        </button>
+                      )}
+                      <input
+                        type="checkbox"
+                        className="device-check"
+                        aria-label={`Que suene en ${m.name}`}
+                        checked
+                        onChange={() => void store.setPlaying(m.id, false)}
                       />
-                      <small>{offset === 0 ? 'Sin ajuste' : `${offset > 0 ? '+' : ''}${offset} ms`}</small>
-                    </label>
-                    <p className="sync-hint">Si uno suena antes que el otro, mueve el ajuste hasta que coincidan.</p>
+                    </div>
+                    <div className="device-sub">
+                      <Icon name="volume_down" size={18} />
+                      <Slider
+                        value={vol}
+                        min={0}
+                        max={1}
+                        step={0.01}
+                        label={`Volumen de ${m.name}`}
+                        valueText={`${Math.round(vol * 100)} %`}
+                        onChange={(v) => store.setMemberVolume(m.id, v)}
+                      />
+                    </div>
+                    {syncFor === m.id && !m.host && (
+                      <div className="devices-sync">
+                        <label className="sync-adjust">
+                          <span>Ajustar sincronía</span>
+                          <Slider
+                            value={m.offset}
+                            min={-300}
+                            max={300}
+                            step={10}
+                            label={`Ajustar sincronía de ${m.name}`}
+                            valueText={`${m.offset} ms`}
+                            onChange={(v) => store.setOffset(m.id, v)}
+                          />
+                          <small>{m.offset === 0 ? 'Sin ajuste' : `${m.offset > 0 ? '+' : ''}${m.offset} ms`}</small>
+                        </label>
+                        <p className="sync-hint">Si suena antes o después que este ordenador, mueve el ajuste hasta que coincidan.</p>
+                      </div>
+                    )}
                   </li>
-                )}
-              </>
+                )
+              })}
+
+            {hub && (role === 'host' || role === 'follower') && (
+              <li className="device-row current peer">
+                <div className="device-main">
+                  <span className="device-icon">
+                    <Icon name={deviceIcon(conn.peers.find((p) => p.id === hub.id)?.kind ?? 'phone')} size={22} filled />
+                  </span>
+                  <span className="device-text">
+                    <b>{hub.name}</b>
+                    <small>
+                      {role === 'host' ? 'Te está controlando' : drift === null ? 'Marca el paso · midiendo…' : `Marca el paso · ${drift > 0 ? '+' : ''}${drift} ms`}
+                      {rttOf(hub.id) !== null && ` · ${rttOf(hub.id)} ms de red`}
+                    </small>
+                  </span>
+                </div>
+                <button
+                  className="icon-btn"
+                  aria-label={role === 'host' ? 'Desconectar' : 'Dejar de sonar aquí'}
+                  title={role === 'host' ? 'Desconectar' : 'Dejar de sonar aquí'}
+                  onClick={() => (role === 'host' ? store.release() : store.stopHere())}
+                >
+                  <Icon name="close" size={20} />
+                </button>
+              </li>
             )}
           </ul>
 
-          {available.length > 0 && <h3 className="devices-section">En tu red</h3>}
+          {hub && role === 'follower' && (
+            <p className="devices-hint">
+              <Icon name={hub.controlAll ? 'group' : 'person'} size={16} />
+              {hub.controlAll
+                ? 'Puedes cambiar la música desde aquí: se cambia en todos.'
+                : `Sólo ${hub.name} puede cambiar la música.`}
+            </p>
+          )}
+
+          {center && members.length > 0 && (
+            <div className="devices-control" role="group" aria-label="Quién puede controlar">
+              <span>Quién puede controlar</span>
+              <div className="seg">
+                <button className={controlAll ? 'on' : undefined} aria-pressed={controlAll} onClick={() => store.setControlAll(true)}>
+                  <Icon name="group" size={16} /> Todos
+                </button>
+                <button className={!controlAll ? 'on' : undefined} aria-pressed={!controlAll} onClick={() => store.setControlAll(false)}>
+                  <Icon name="person" size={16} /> Sólo este ordenador
+                </button>
+              </div>
+              <small>
+                {controlAll
+                  ? 'Cualquiera puede pausar o cambiar de canción, de uno en uno: gana el último.'
+                  : 'Los demás sólo escuchan; la música se cambia desde aquí.'}
+              </small>
+            </div>
+          )}
+
+          {available.length > 0 && <h3 className="devices-section">{center && members.length ? 'Añadir' : 'Tus Dezzy'}</h3>}
           <ul className="devices-list">
             {available.map((device) => (
-              <li key={device.id} className="device-block">
-                <div className="device-row">
-                  <button
-                    className="device-main"
-                    disabled={Boolean(busy)}
-                    aria-expanded={choosing === device.id}
-                    onClick={() => (choosing === device.id ? setChoosing(null) : pick(device))}
-                  >
-                    <span className="device-icon">
-                      <Icon name={deviceIcon(device.kind)} size={22} />
-                    </span>
-                    <span className="device-text">
-                      <b>{device.name}</b>
-                      <small>
-                        {busy === device.id
-                          ? 'Conectando…'
-                          : device.kind === 'phone'
-                            ? 'Dezzy para Android'
-                            : 'Dezzy para PC'}
-                      </small>
-                    </span>
-                  </button>
-                  <DeviceMenu
-                    open={menuFor === device.id}
-                    onToggle={() => setMenuFor(menuFor === device.id ? null : device.id)}
-                    onForget={() => {
-                      setMenuFor(null)
-                      store.forget(device.id)
-                    }}
-                  />
-                </div>
-                {choosing === device.id && (
-                  <div className="device-modes">
-                    <button className="mode" onClick={() => go(device.id, 'there')}>
-                      <Icon name={deviceIcon(device.kind)} size={22} />
-                      <span>
-                        <b>Sólo en {device.name}</b>
-                        <small>Aquí se queda el mando</small>
-                      </span>
-                    </button>
-                    <button className="mode" onClick={() => go(device.id, 'both')}>
-                      <Icon name="devices" size={22} />
-                      <span>
-                        <b>En ambos a la vez</b>
-                        <small>Suena aquí y allí, sincronizado</small>
-                      </span>
-                    </button>
-                    <label className="remember">
-                      <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-                      Recordar mi elección
-                    </label>
-                  </div>
-                )}
+              <li key={device.id} className="device-row">
+                <button
+                  className="device-main"
+                  disabled={Boolean(busy)}
+                  title={`Que suene sólo en ${device.name}`}
+                  onClick={() => void store.moveTo(device.id)}
+                >
+                  <span className="device-icon">
+                    <Icon name={deviceIcon(device.kind)} size={22} />
+                  </span>
+                  <span className="device-text">
+                    <b>{device.name}</b>
+                    <small>
+                      {busy === device.id
+                        ? 'Conectando…'
+                        : device.kind === 'phone'
+                          ? 'Dezzy para Android · toca para pasar la música'
+                          : 'Dezzy para PC · toca para pasar la música'}
+                    </small>
+                  </span>
+                </button>
+                <input
+                  type="checkbox"
+                  className="device-check"
+                  aria-label={`Que suene también en ${device.name}`}
+                  title={full ? 'Ya suena en 4 dispositivos, el máximo' : `Que suene también en ${device.name}`}
+                  disabled={Boolean(busy) || full || role === 'host' || casting}
+                  checked={false}
+                  onChange={() => void store.setPlaying(device.id, true)}
+                />
+                <DeviceMenu
+                  open={menuFor === device.id}
+                  onToggle={() => setMenuFor(menuFor === device.id ? null : device.id)}
+                  onForget={() => {
+                    setMenuFor(null)
+                    store.forget(device.id)
+                  }}
+                />
               </li>
             ))}
             {away.map((device) => (
@@ -375,7 +460,7 @@ function DevicesPanel({ onClose }: { onClose(): void }) {
             ))}
           </ul>
 
-          {!peer && !available.length && !conn.searching && (
+          {!role && !available.length && !conn.searching && !castDevices.length && !casting && (
             <div className="devices-empty">
               <Icon name="wifi_find" size={32} />
               <b>No hay dispositivos a la vista</b>
@@ -404,14 +489,12 @@ function DevicesPanel({ onClose }: { onClose(): void }) {
         </>
       )}
 
+      <CastSection blocked={role === 'remote'} error={castError} />
+
       <footer className="devices-foot">
-        {role === 'remote' ? (
-          <button className="btn tonal" onClick={() => store.alsoHere()}>
-            <Icon name="add" size={18} /> Sonar también aquí
-          </button>
-        ) : both && role === 'leader' ? (
-          <button className="btn text" onClick={() => store.stopHere()}>
-            Dejar de sonar aquí
+        {center && members.length > 0 ? (
+          <button className="btn text" onClick={() => store.dropPeer()}>
+            <Icon name="close" size={18} /> Desconectar todos
           </button>
         ) : (
           <button
@@ -426,6 +509,92 @@ function DevicesPanel({ onClose }: { onClose(): void }) {
         )}
       </footer>
     </div>
+  )
+}
+
+/** «Teles y altavoces» (boceto B): Chromecast, Google TV y altavoces Nest de la red. */
+function CastSection({ blocked, error }: { blocked: boolean; error: string | null }) {
+  const devices = useCast((s) => s.devices)
+  const session = useCast((s) => s.session)
+  const volume = usePlayer((s) => (s.muted ? 0 : s.volume))
+  const cast = useCast.getState()
+
+  const list: CastDevice[] = [...devices]
+  if (session && !list.some((d) => d.id === session.deviceId)) {
+    list.unshift({ id: session.deviceId, name: session.name, model: '', kind: session.kind })
+  }
+  if (!list.length && !error) return null
+
+  return (
+    <>
+      <h3 className="devices-section">Teles y altavoces</h3>
+      {error && !session && (
+        <div className="devices-notice" role="status">
+          <Icon name="info" size={18} />
+          <span>{error}</span>
+        </div>
+      )}
+      <ul className="devices-list">
+        {list.map((device) => {
+          const active = session?.deviceId === device.id
+          const connecting = active && session?.status === 'connecting'
+          return (
+            <li key={device.id} className={`device-block cast${active ? ' casting' : ''}`}>
+              <div className={`device-row${active ? ' current' : ''}`}>
+                <button
+                  className="device-main"
+                  disabled={active || blocked || session?.status === 'connecting'}
+                  onClick={() => void cast.connect(device.id)}
+                >
+                  <span className="device-icon">
+                    <Icon name={active ? 'cast_connected' : castIcon(device.kind)} size={22} filled={active} />
+                  </span>
+                  <span className="device-text">
+                    <b>{device.name}</b>
+                    <small>
+                      {connecting
+                        ? 'Conectando…'
+                        : active
+                          ? session?.playerState === 'BUFFERING'
+                            ? 'Transmitiendo · cargando…'
+                            : 'Transmitiendo'
+                          : blocked
+                            ? 'Trae la música aquí primero'
+                            : castLabel(device)}
+                    </small>
+                  </span>
+                  {active && !connecting && <Icon name="volume_up" size={20} className="device-live" />}
+                </button>
+                {active && (
+                  <button
+                    className="icon-btn"
+                    aria-label={`Dejar de transmitir a ${device.name}`}
+                    title="Dejar de transmitir"
+                    onClick={() => cast.bringHere()}
+                  >
+                    <Icon name="close" size={20} />
+                  </button>
+                )}
+              </div>
+              {active && !connecting && (
+                <div className="device-sub">
+                  <Icon name="volume_down" size={18} />
+                  <Slider
+                    value={volume}
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    label={`Volumen de ${device.name}`}
+                    valueText={`${Math.round(volume * 100)} %`}
+                    onChange={(v) => usePlayer.getState().setVolume(v)}
+                  />
+                </div>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+    </>
   )
 }
 
@@ -446,38 +615,75 @@ function DeviceMenu({ open, onToggle, onForget }: { open: boolean; onToggle(): v
   )
 }
 
-/** Franja encima del reproductor mientras hay otro dispositivo en juego. */
+/** Franja encima del reproductor mientras hay otro dispositivo en juego, y el aviso de control. */
 export function ConnectStrip() {
   const role = useConnect((s) => s.role)
-  const peer = useConnect((s) => s.conn.peer)
+  const members = useConnect((s) => s.members)
+  const hub = useConnect((s) => s.hub)
   const notice = useConnect((s) => s.notice)
+  const toast = useConnect((s) => s.toast)
+  const castSession = useCast((s) => s.session)
   const store = useConnect.getState()
 
-  if (peer && role) {
-    const text = describe(role, peer.name)
-    const kind = role === 'host' ? 'ctrl' : role === 'remote' ? 'remote' : 'both'
+  const bubble = toast ? (
+    <div className="connect-toast" role="status" aria-live="polite">
+      <Icon name="devices" size={16} />
+      <span>{toast}</span>
+    </div>
+  ) : null
+
+  if (castSession) {
+    const cast = useCast.getState()
     return (
-      <div className={`connect-strip ${kind}`} role="status">
-        <Icon name={role === 'host' ? 'settings_remote' : role === 'remote' ? deviceIcon(peer.kind) : 'devices'} size={18} />
-        <span>{text}</span>
-        {role === 'remote' && (
-          <button onClick={() => store.bringHere()}>Traer aquí</button>
-        )}
-        {(role === 'leader' || role === 'follower') && (
-          <button onClick={() => store.stopHere()}>Sólo en {peer.name}</button>
-        )}
-        <button onClick={() => (role === 'host' ? store.release() : store.dropPeer())}>Desconectar</button>
-      </div>
+      <>
+        {bubble}
+        <div className="connect-strip cast" role="status">
+          <Icon name="cast_connected" size={18} />
+          <span>
+            {castSession.status === 'connecting' ? `Conectando con ${castSession.name}…` : `Suena en ${castSession.name}`}
+          </span>
+          <button onClick={() => cast.bringHere()}>Traer aquí</button>
+          <button onClick={() => cast.disconnect()}>Desconectar</button>
+        </div>
+      </>
+    )
+  }
+
+  const linked = role === 'host' || role === 'follower' ? hub !== null : members.length > 0
+  if (role && linked) {
+    const text = describe()
+    const kind = role === 'host' ? 'ctrl' : role === 'remote' ? 'remote' : 'both'
+    const first = members[0]
+    return (
+      <>
+        {bubble}
+        <div className={`connect-strip ${kind}`} role="status">
+          <Icon
+            name={role === 'host' ? 'settings_remote' : role === 'remote' && members.length === 1 ? deviceIcon(first?.kind ?? 'pc') : 'devices'}
+            size={18}
+          />
+          <span>{text}</span>
+          {role === 'remote' && <button onClick={() => store.bringHere()}>Traer aquí</button>}
+          {role === 'leader' && members.length === 1 && first && (
+            <button onClick={() => store.stopHere()}>Sólo en {first.name}</button>
+          )}
+          {role === 'follower' && <button onClick={() => store.stopHere()}>Dejar de sonar aquí</button>}
+          <button onClick={() => (role === 'host' ? store.release() : store.dropPeer())}>Desconectar</button>
+        </div>
+      </>
     )
   }
   if (notice) {
     return (
-      <div className="connect-strip notice" role="status">
-        <Icon name="info" size={18} />
-        <span>{notice}</span>
-        <button onClick={() => store.clearNotice()}>Vale</button>
-      </div>
+      <>
+        {bubble}
+        <div className="connect-strip notice" role="status">
+          <Icon name="info" size={18} />
+          <span>{notice}</span>
+          <button onClick={() => store.clearNotice()}>Vale</button>
+        </div>
+      </>
     )
   }
-  return null
+  return bubble
 }

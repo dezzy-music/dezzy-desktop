@@ -141,6 +141,34 @@ function relayed(op: RelayOp): boolean {
   return !remote && relay !== null && relay(op)
 }
 
+/**
+ * Google Cast: mientras se transmite, este audio sigue llevando la cola pero en silencio
+ * (marca cuándo acaba cada canción) y el dispositivo suena. Lo monta store/cast.ts.
+ */
+export interface CastOutput {
+  load(videoId: string, track: Track, at: number, playing: boolean): void
+  play(): void
+  pause(): void
+  seek(seconds: number): void
+  volume(level: number): void
+}
+
+let castOut: CastOutput | null = null
+
+export function setCastOutput(out: CastOutput | null): void {
+  castOut = out
+  applyOutput()
+  if (!out) return
+  const track = currentTrack(usePlayer.getState())
+  if (track?.videoId && audio.src) out.load(track.videoId, track, audio.currentTime, !audio.paused)
+}
+
+/** El reloj del dispositivo manda: si el audio local se ha ido más de 1,5 s, se recoloca. */
+export function followCast(seconds: number): void {
+  if (!castOut || !audio.src || !Number.isFinite(seconds)) return
+  if (Math.abs(audio.currentTime - seconds) > 1.5) audio.currentTime = Math.max(0, seconds)
+}
+
 const audio = new Audio()
 
 /** ¿Hay audio cargado? (La cola recuperada al abrir aún no lo tiene.) */
@@ -185,6 +213,12 @@ function buildGraph(): void {
 }
 
 function applyOutput(): void {
+  if (castOut) {
+    // Suena en la tele: aquí, silencio.
+    if (graph) graph.gain.gain.value = 0
+    audio.muted = true
+    return
+  }
   const { volume, muted } = usePlayer.getState()
   const level = Math.min(1, volume * normGain) * fadeGain
   if (graph) {
@@ -336,6 +370,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
     listenTrack = { ...track, videoId }
     listenSecs = 0
     listenLast = audio.currentTime
+    castOut?.load(videoId, { ...track, videoId }, audio.currentTime, true)
     remote = fromRoom
     emit({ type: 'ready', videoId })
     remote = false
@@ -393,8 +428,12 @@ export const usePlayer = create<PlayerStore>((set, get) => {
     if (!remote) relay?.({ op: 'queue' })
   }
 
-  audio.addEventListener('playing', () => set({ status: 'playing', error: null }))
+  audio.addEventListener('playing', () => {
+    set({ status: 'playing', error: null })
+    castOut?.play()
+  })
   audio.addEventListener('pause', () => {
+    castOut?.pause()
     // También al pausar mientras carga; si no, el spinner se queda para siempre.
     const { status } = get()
     if (status === 'playing' || status === 'loading') set({ status: 'paused' })
@@ -432,6 +471,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
     }
     if (repeat === 'one') {
       audio.currentTime = 0
+      castOut?.seek(0)
       void audio.play()
     } else if (index < queue.length - 1) {
       void load(index + 1)
@@ -524,6 +564,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
       // Como en cualquier reproductor: si ya lleva un rato, vuelve al principio.
       if (audio.currentTime > 3 || index <= 0) {
         audio.currentTime = 0
+        castOut?.seek(0)
         return
       }
       void load(index - 1)
@@ -539,6 +580,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
       }
       audio.currentTime = Math.max(0, seconds)
       set({ position: audio.currentTime })
+      castOut?.seek(audio.currentTime)
       emit({ type: 'seek', position: audio.currentTime })
     },
 
@@ -547,11 +589,13 @@ export const usePlayer = create<PlayerStore>((set, get) => {
       if (relayed({ op: 'vol', v })) return
       saveVolume(v || 0.8)
       set({ volume: v, muted: v === 0 })
+      castOut?.volume(v)
       applyOutput()
     },
 
     toggleMute() {
       set({ muted: !get().muted })
+      castOut?.volume(get().muted ? 0 : get().volume)
       applyOutput()
     },
 

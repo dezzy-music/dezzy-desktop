@@ -5,6 +5,8 @@ import { likeKey, useLikes } from '../store/likes'
 import { useConnect } from '../store/connect'
 import { useUi } from '../store/ui'
 import { openMini } from './miniBridge'
+import { useSettings } from '../store/settings'
+import { iconPng, iconStyleOf } from './appIcon'
 
 /**
  * Dezzy como app de Windows, lado de la ventana: dibuja los iconos de la barra de tareas y la
@@ -44,8 +46,7 @@ function glyph(path: string, color: string): string {
 function makeIcons(): DesktopIcons {
   const css = getComputedStyle(document.documentElement)
   const primary = css.getPropertyValue('--primary').trim() || '#ffb2b9'
-  const tertiary = css.getPropertyValue('--tertiary').trim() || '#e8c08e'
-  const onPrimary = css.getPropertyValue('--on-primary').trim() || '#5f1320'
+  const icon = iconStyleOf(useSettings.getState())
   return {
     prev: glyph(PATHS.prev, '#ffffff'),
     play: glyph(PATHS.play, '#ffffff'),
@@ -53,19 +54,9 @@ function makeIcons(): DesktopIcons {
     next: glyph(PATHS.next, '#ffffff'),
     like: glyph(PATHS.like, '#ffffff'),
     liked: glyph(PATHS.liked, primary),
-    app: draw((ctx) => {
-      const g = ctx.createLinearGradient(0, 0, 32, 32)
-      g.addColorStop(0, primary)
-      g.addColorStop(1, tertiary)
-      ctx.fillStyle = g
-      ctx.beginPath()
-      ctx.roundRect(1, 1, 30, 30, 9)
-      ctx.fill()
-      ctx.translate(5, 5)
-      ctx.scale(22 / 24, 22 / 24)
-      ctx.fillStyle = onPrimary
-      ctx.fill(new Path2D(PATHS.note))
-    }),
+    // Icono de la app con la forma y los colores de Ajustes › Apariencia › Icono.
+    app: iconPng(icon, 32, 0.25),
+    window: iconPng(icon, 256, 0.22),
   }
 }
 
@@ -251,6 +242,14 @@ export function startDesktopBridge(): () => void {
   const sendIcons = (): void => window.dezzy.desktop.icons(makeIcons())
   if (document.readyState === 'complete') sendIcons()
   else window.addEventListener('load', sendIcons, { once: true })
+  // Al cambiar el icono (o el color de «Me gusta») se vuelven a mandar, con un respiro para
+  // no saturar mientras se arrastra una barra de color.
+  let iconTimer = 0
+  const offIcon = useSettings.subscribe((s, prev) => {
+    if (s.iconShape === prev.iconShape && s.iconBg === prev.iconBg && s.iconFg === prev.iconFg && s.iconAc === prev.iconAc && s.palette === prev.palette) return
+    window.clearTimeout(iconTimer)
+    iconTimer = window.setTimeout(sendIcons, 250)
+  })
   const offCommand = window.dezzy.desktop.onCommand(runCommand)
   const offPlayer = usePlayer.subscribe(() => push())
   const offLikes = useLikes.subscribe(() => push())
@@ -262,6 +261,8 @@ export function startDesktopBridge(): () => void {
   push(true)
   return () => {
     started = false
+    offIcon()
+    window.clearTimeout(iconTimer)
     offCommand()
     offPlayer()
     offLikes()

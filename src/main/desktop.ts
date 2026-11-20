@@ -4,7 +4,10 @@
  * Windows» y atajos globales. El panel multimedia del sistema lo pone Chromium con
  * `navigator.mediaSession` (ventana principal). No hace falta ningún módulo nativo.
  */
-import { app, BrowserWindow, globalShortcut, Menu, nativeImage, net, Notification, Tray, type NativeImage } from 'electron'
+import { app, BrowserWindow, globalShortcut, Menu, nativeImage, net, Notification, shell, Tray, type NativeImage } from 'electron'
+import { createHash } from 'node:crypto'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   DEFAULT_SHORTCUTS,
   SHORTCUT_IDS,
@@ -83,6 +86,7 @@ export function initDesktop(options: {
   onTrack = options.onTrack
   applyShortcuts()
   applyLoginItem()
+  app.on('browser-window-created', (_event, win) => applyWindowIcon(win))
 }
 
 /** La ventana principal: al cerrarla puede quedarse en la bandeja. */
@@ -109,14 +113,105 @@ function img(name: keyof DesktopIcons): NativeImage {
 }
 
 export function setIcons(urls: Partial<DesktopIcons>): void {
+  let appChanged = false
   for (const [name, url] of Object.entries(urls)) {
-    if (typeof url !== 'string' || !url.startsWith('data:image/png;base64,') || url.length > 200_000) continue
+    if (typeof url !== 'string' || !url.startsWith('data:image/png;base64,') || url.length > 400_000) continue
     const buffer = Buffer.from(url.slice('data:image/png;base64,'.length), 'base64')
-    const image = nativeImage.createFromBuffer(buffer, { scaleFactor: 2 })
-    if (!image.isEmpty()) icons[name as keyof DesktopIcons] = image
+    // El de la ventana va a tamaño real (256 px); los de la bandeja y la barra, a 2×.
+    const image = nativeImage.createFromBuffer(buffer, { scaleFactor: name === 'window' ? 1 : 2 })
+    if (image.isEmpty()) continue
+    icons[name as keyof DesktopIcons] = image
+    if (name === 'window') {
+      appChanged = true
+      saveAppIcon(buffer)
+      void updateShortcutIcon(buffer)
+    }
   }
   ensureTray()
+  if (tray && icons.app) tray.setImage(icons.app)
+  if (appChanged) for (const win of BrowserWindow.getAllWindows()) applyWindowIcon(win)
   updateThumbar()
+}
+
+/** Icono de la ventana (barra de tareas y Alt+Tab) con el que se eligió en Ajustes. */
+export function applyWindowIcon(win: BrowserWindow): void {
+  if (icons.window && !win.isDestroyed()) win.setIcon(icons.window)
+}
+
+const savedIconPath = (): string => join(app.getPath('userData'), 'app-icon.png')
+
+/** Guarda el icono elegido para ponerlo en la ventana desde el arranque (sin esperar a la interfaz). */
+function saveAppIcon(png: Buffer): void {
+  try {
+    const path = savedIconPath()
+    if (existsSync(path) && readFileSync(path).equals(png)) return
+    writeFileSync(path, png)
+  } catch {
+    // Sin permisos: se volverá a mandar en el próximo arranque.
+  }
+}
+
+/** Icono elegido la última vez (o el del ejecutable, que ya es la «d», si nunca se cambió). */
+export function savedAppIcon(): NativeImage | undefined {
+  try {
+    const path = savedIconPath()
+    if (!existsSync(path)) return undefined
+    const image = nativeImage.createFromPath(path)
+    return image.isEmpty() ? undefined : image
+  } catch {
+    return undefined
+  }
+}
+
+/** ICO de una sola imagen PNG (válido desde Windows Vista). */
+function pngToIco(png: Buffer): Buffer {
+  const head = Buffer.alloc(22)
+  head.writeUInt16LE(0, 0)
+  head.writeUInt16LE(1, 2)
+  head.writeUInt16LE(1, 4)
+  head.writeUInt8(0, 6) // 0 = 256 px
+  head.writeUInt8(0, 7)
+  head.writeUInt8(0, 8)
+  head.writeUInt8(0, 9)
+  head.writeUInt16LE(1, 10)
+  head.writeUInt16LE(32, 12)
+  head.writeUInt32LE(png.length, 14)
+  head.writeUInt32LE(22, 18)
+  return Buffer.concat([head, png])
+}
+
+let shortcutHash = ''
+
+/**
+ * Accesos directos del menú Inicio, del escritorio y de la barra de tareas: se les pone el icono elegido (un .ico en la
+ * carpeta de datos). Sólo en la app instalada y sólo si el icono cambió de verdad.
+ */
+async function updateShortcutIcon(png: Buffer): Promise<void> {
+  if (process.platform !== 'win32' || !app.isPackaged) return
+  const hash = createHash('sha1').update(png).digest('hex').slice(0, 12)
+  if (hash === shortcutHash) return
+  shortcutHash = hash
+  try {
+    const ico = join(app.getPath('userData'), `app-icon-${hash}.ico`)
+    if (!existsSync(ico)) writeFileSync(ico, pngToIco(png))
+    const links = [
+      join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Dezzy.lnk'),
+      join(app.getPath('desktop'), 'Dezzy.lnk'),
+    ]
+    // Anclados a la barra de tareas: Windows pinta el botón con el icono de ese acceso directo,
+    // así que se busca cualquiera que apunte a este ejecutable (el nombre puede variar).
+    const pinned = join(app.getPath('appData'), 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'TaskBar')
+    if (existsSync(pinned)) for (const f of readdirSync(pinned)) if (f.toLowerCase().endsWith('.lnk')) links.push(join(pinned, f))
+    const exe = process.execPath.toLowerCase()
+    for (const link of links) {
+      if (!existsSync(link)) continue
+      const current = shell.readShortcutLink(link)
+      if (current.target?.toLowerCase() !== exe || current.icon === ico) continue
+      shell.writeShortcutLink(link, 'update', { ...current, icon: ico, iconIndex: 0 })
+    }
+  } catch {
+    // Sin permisos o sin acceso directo: se queda el icono de siempre.
+  }
 }
 
 function ensureTray(): void {

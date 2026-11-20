@@ -19,6 +19,8 @@ import * as downloads from './downloads'
 import * as social from './social'
 import * as together from './together'
 import * as connect from './connect'
+import * as cast from './cast'
+import type { CastLoad } from '@shared/cast'
 import { registerSectionsIpc } from './sectionsIpc'
 import { registerDesktopIpc } from './desktopIpc'
 import * as desktop from './desktop'
@@ -39,6 +41,7 @@ function createMainWindow(): void {
     minHeight: 600,
     show: false,
     title: 'Dezzy',
+    icon: desktop.savedAppIcon(),
     backgroundColor: SURFACE,
     titleBarStyle: 'hidden',
     ...(process.platform === 'darwin'
@@ -279,16 +282,57 @@ function registerIpc(): void {
     }
     return connect.open(id)
   })
-  ipcMain.on('connect:send', (event, message: unknown) => {
+  const deviceId = (v: unknown): string | undefined =>
+    typeof v === 'string' && /^[0-9a-f]{16}$/.test(v) ? v : undefined
+  ipcMain.on('connect:send', (event, message: unknown, to: unknown, except: unknown) => {
     if (!fromMainWindow(event) || !message || typeof message !== 'object') return
     if (JSON.stringify(message).length > 400_000) return
-    connect.send(message as ConnectMessage)
+    connect.send(message as ConnectMessage, deviceId(to), deviceId(except))
   })
-  ipcMain.on('connect:close', (event) => {
-    if (fromMainWindow(event)) connect.close()
+  ipcMain.on('connect:close', (event, id: unknown) => {
+    if (fromMainWindow(event)) connect.close(deviceId(id))
   })
   ipcMain.on('connect:forget', (event, id: unknown) => {
     if (fromMainWindow(event) && typeof id === 'string' && /^[0-9a-f]{16}$/.test(id)) connect.forget(id)
+  })
+
+  // Google Cast (Chromecast, teles y altavoces).
+  ipcMain.handle('cast:get', (event) => (fromMainWindow(event) ? cast.castState() : null))
+  ipcMain.on('cast:search', (event) => {
+    if (fromMainWindow(event)) cast.search()
+  })
+  ipcMain.handle('cast:connect', (event, id: unknown) => {
+    if (!fromMainWindow(event) || typeof id !== 'string' || id.length > 200) return { ok: false, message: 'Dispositivo no válido' }
+    return cast.connectTo(id)
+  })
+  ipcMain.on('cast:load', (event, item: unknown) => {
+    if (!fromMainWindow(event) || !item || typeof item !== 'object') return
+    const l = item as Partial<CastLoad>
+    if (typeof l.videoId !== 'string' || !VIDEO_ID_RE.test(l.videoId)) return
+    void cast.load({
+      videoId: l.videoId,
+      title: String(l.title ?? '').slice(0, 300),
+      artist: String(l.artist ?? '').slice(0, 300),
+      album: typeof l.album === 'string' ? l.album.slice(0, 300) : null,
+      thumbnail: typeof l.thumbnail === 'string' && l.thumbnail.startsWith('https://') ? l.thumbnail : null,
+      at: Number(l.at) || 0,
+      playing: l.playing !== false,
+    })
+  })
+  ipcMain.on('cast:play', (event) => {
+    if (fromMainWindow(event)) cast.play()
+  })
+  ipcMain.on('cast:pause', (event) => {
+    if (fromMainWindow(event)) cast.pause()
+  })
+  ipcMain.on('cast:seek', (event, seconds: unknown) => {
+    if (fromMainWindow(event) && typeof seconds === 'number') cast.seek(seconds)
+  })
+  ipcMain.on('cast:volume', (event, level: unknown) => {
+    if (fromMainWindow(event) && typeof level === 'number') cast.volume(level)
+  })
+  ipcMain.on('cast:stop', (event) => {
+    if (fromMainWindow(event)) cast.stop()
   })
 
   ipcMain.handle('shell:openExternal', async (event, url: unknown) => {
@@ -342,6 +386,7 @@ if (!app.requestSingleInstanceLock()) {
     social.initSocial((state) => send('social:changed', state))
     together.initTogether((event) => send('together:event', event))
     connect.initConnect((event) => send('connect:event', event))
+    cast.initCast((state) => send('cast:state', state))
     registerIpc()
     createMainWindow()
     mini.initMini(() => mainWindow)
@@ -362,6 +407,7 @@ if (!app.requestSingleInstanceLock()) {
     cancelLink()
     together.closeTogether()
     connect.closeConnect()
+    cast.closeCast()
     social.closeSocial()
     closeMapPool()
     shutdownPoToken()

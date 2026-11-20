@@ -24,8 +24,6 @@
 .titlebar-logo {
   width: 18px;
   height: 18px;
-  border-radius: 5px;
-  background: linear-gradient(135deg, var(--primary), var(--tertiary));
 }
 
 .app-body {
@@ -280,7 +278,8 @@
 }
 
 .controls-buttons button,
-.player-extra button {
+.player-extra > button,
+.player-extra > .devices-wrap > button {
   display: grid;
   place-items: center;
   width: 36px;
@@ -289,7 +288,8 @@
 }
 
 .controls-buttons button:disabled,
-.player-extra button:disabled {
+.player-extra > button:disabled,
+.player-extra > .devices-wrap > button:disabled {
   cursor: default;
   opacity: 0.6;
 }
@@ -1021,7 +1021,8 @@
 }
 
 .controls-buttons button:hover:not(:disabled),
-.player-extra button:hover:not(:disabled) {
+.player-extra > button:hover:not(:disabled),
+.player-extra > .devices-wrap > button:hover:not(:disabled) {
   color: var(--on-surface);
   background: var(--surface-high);
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { AboutInfo, DesktopPrefs, DesktopState, IntegrationsState, ReleaseNote, ShortcutId } from '@shared/desktop'
 import { Icon } from '../components/Icon'
+import { AppIcon } from '../components/AppIcon'
 import { desktopState, eventToKeys, keysLabel, onDesktopState, setCapturing, setDesktopState } from '../lib/desktopBridge'
 
 // ── Piezas comunes ─────────────────────────────────────────────────────────────
@@ -455,9 +456,7 @@ export function AboutPanel() {
     <div className="set-col">
       <h2>Acerca de</h2>
       <div className="about-head">
-        <span className="about-logo">
-          <Icon name="graphic_eq" size={32} />
-        </span>
+        <AppIcon size={56} corner={0.28} />
         <div>
           <b>Dezzy para PC</b>
           <small>

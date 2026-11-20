@@ -40,6 +40,11 @@ export function setQuality(q: AudioQuality): void {
   cache.clear()
 }
 
+/** Tipo MIME (sin códecs) de una canción ya resuelta; lo necesita el Chromecast. */
+export function streamMime(videoId: string): string | null {
+  return cache.get(videoId)?.mime.split(';')[0].trim() || null
+}
+
 /** Formato de una canción ya resuelta, para la etiqueta del reproductor. */
 export function streamInfo(videoId: string): StreamInfo | null {
   const r = cache.get(videoId)
@@ -365,33 +370,41 @@ export function handleMediaScheme(): void {
       }
     }
     if (host !== 'track' || !VIDEO_ID_RE.test(videoId)) return new Response(null, { status: 404 })
-    const local = localSource?.(videoId, request.headers.get('Range'))
-    if (local) {
-      // El audio pasa por Web Audio (saltar silencio), que pide CORS.
-      const headers = new Headers(local.headers)
-      headers.set('access-control-allow-origin', '*')
-      return new Response(local.body, { status: local.status, headers })
-    }
-    const range = request.headers.get('Range') ?? 'bytes=0-'
     try {
-      let upstream = await fetchUpstream(videoId, range, false)
-      if (upstream.status === 403 || upstream.status === 410) {
-        await upstream.body?.cancel()
-        upstream = await fetchUpstream(videoId, range, true)
-      }
-      const resolved = cache.get(videoId)
-      const headers = new Headers()
-      for (const name of ['content-length', 'content-range']) {
-        const value = upstream.headers.get(name)
-        if (value) headers.set(name, value)
-      }
-      headers.set('content-type', resolved?.mime ?? upstream.headers.get('content-type') ?? 'audio/webm')
-      headers.set('accept-ranges', 'bytes')
-      headers.set('access-control-allow-origin', '*')
-      return new Response(upstream.body, { status: upstream.status, headers })
+      return await trackResponse(videoId, request.headers.get('Range'))
     } catch (error) {
       console.error('[dezzy-media]', videoId, error)
       return new Response(null, { status: 502 })
     }
   })
+}
+
+/**
+ * El audio de una canción con soporte de rangos: del disco si está descargada, si no de
+ * YouTube. Lo usan el protocolo interno y el servidor del Chromecast (cast.ts).
+ */
+export async function trackResponse(videoId: string, rangeHeader: string | null): Promise<Response> {
+  const local = localSource?.(videoId, rangeHeader)
+  if (local) {
+    // El audio pasa por Web Audio (saltar silencio), que pide CORS.
+    const headers = new Headers(local.headers)
+    headers.set('access-control-allow-origin', '*')
+    return new Response(local.body, { status: local.status, headers })
+  }
+  const range = rangeHeader ?? 'bytes=0-'
+  let upstream = await fetchUpstream(videoId, range, false)
+  if (upstream.status === 403 || upstream.status === 410) {
+    await upstream.body?.cancel()
+    upstream = await fetchUpstream(videoId, range, true)
+  }
+  const resolved = cache.get(videoId)
+  const headers = new Headers()
+  for (const name of ['content-length', 'content-range']) {
+    const value = upstream.headers.get(name)
+    if (value) headers.set(name, value)
+  }
+  headers.set('content-type', resolved?.mime ?? upstream.headers.get('content-type') ?? 'audio/webm')
+  headers.set('accept-ranges', 'bytes')
+  headers.set('access-control-allow-origin', '*')
+  return new Response(upstream.body, { status: upstream.status, headers })
 }

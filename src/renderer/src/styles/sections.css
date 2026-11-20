@@ -934,3 +934,28 @@ button.kbd:hover { border-color: var(--outline); }
 .jroom-t small { color: var(--on-surface-variant); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .jtheme { align-self: flex-start; margin-top: 4px; height: 20px; line-height: 20px; padding: 0 8px; border-radius: 10px; background: var(--surface-highest); color: var(--on-surface-variant); font-size: 11px; }
 @media (max-width: 1000px) { .jhero { grid-template-columns: 1fr; } }
+
+/* ── Ajustes › Apariencia › Icono (galería B) ── */
+.icon-set { gap: 14px; }
+.icon-head { display: flex; align-items: center; gap: 14px; width: 100%; }
+.icon-head .btn { flex: none; }
+.icon-head .set-text { flex: 1; min-width: 0; }
+.icon-gal { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; padding: 8px; border-radius: 20px; background: var(--surface-container); width: 100%; box-sizing: border-box; }
+.icon-cell { display: grid; place-items: center; padding: 6px 0; border: 0; border-radius: 14px; background: transparent; cursor: pointer; transition: background 0.15s, transform 0.15s; }
+.icon-cell:hover { background: color-mix(in srgb, var(--on-surface) 8%, transparent); }
+.icon-cell:active { transform: scale(0.94); }
+.icon-cell.on { background: var(--secondary-container); outline: 2px solid var(--primary); outline-offset: -2px; }
+.icon-cell:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.icon-custom { width: 100%; border-radius: 18px; background: var(--surface-container); padding: 4px 14px; box-sizing: border-box; }
+.icon-custom-head { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.icon-custom-head b { flex: 1; text-align: left; font-weight: 600; }
+.icon-bars { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px 22px; padding: 4px 0 14px; }
+.icon-color { display: flex; flex-direction: column; gap: 10px; }
+.icon-color-top { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.icon-color-top span { flex: 1; min-width: 0; }
+.icon-color-top code { font-size: 12px; opacity: 0.7; flex: none; }
+.icon-swatch { width: 22px; height: 22px; border-radius: 7px; border: 1px solid var(--outline-variant); position: relative; overflow: hidden; cursor: pointer; flex: none; }
+.icon-swatch input { position: absolute; inset: -6px; width: 40px; height: 40px; opacity: 0; cursor: pointer; border: 0; padding: 0; }
+.icon-bar { position: relative; height: 14px; border-radius: 7px; cursor: pointer; touch-action: none; }
+.icon-bar:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+.icon-bar i { position: absolute; top: 50%; width: 20px; height: 20px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45); transform: translate(-50%, -50%); pointer-events: none; }
