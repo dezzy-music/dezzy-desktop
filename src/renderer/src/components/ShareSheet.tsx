@@ -215,14 +215,16 @@ export function ShareSheet({
 
   return (
     <div className="sharebg" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="sharesheet" role="dialog" aria-label="Compartir">
+      <div className="sharesheet share-a" role="dialog" aria-label="Compartir">
+        <canvas ref={canvas} className="sharecard" aria-label={`Vista previa de la tarjeta: ${kind}`} />
+        <div className="share-side">
         <header>
           <b>Compartir</b>
           <button className="dzib" aria-label="Cerrar" onClick={onClose}>
             <Icon name="close" />
           </button>
         </header>
-        <span className="svpill" role="tablist" aria-label="Tipo de tarjeta">
+        <span className="share-tabs" role="tablist" aria-label="Tipo de tarjeta">
           {KINDS.map(([k, label]) => (
             <button
               key={k}
@@ -237,18 +239,19 @@ export function ShareSheet({
             </button>
           ))}
         </span>
-        <canvas ref={canvas} className="sharecard" aria-label={`Vista previa de la tarjeta: ${kind}`} />
+        <p className="share-hint">La tarjeta toma el color de la portada. Pégala en un chat o guárdala.</p>
         <div className="shareact">
-          <button className="btn tonal" onClick={copy}>
-            <Icon name="content_copy" size={18} /> Copiar imagen
+          <button onClick={copy}>
+            <Icon name="content_copy" size={20} /> Copiar imagen
           </button>
-          <button className="btn filled" onClick={save}>
-            <Icon name="download" size={18} /> Guardar PNG
+          <button onClick={save}>
+            <Icon name="download" size={20} /> Guardar PNG
           </button>
         </div>
         <small className="sharemsg" role="status">
           {msg ?? ' '}
         </small>
+        </div>
       </div>
     </div>
   )

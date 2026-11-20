@@ -89,14 +89,14 @@ interface UiStore {
   /** Apartado de Ajustes que se abre la próxima vez. */
   settingsSection: SettingsSection | null
   /** Diálogo «Nueva playlist» / «Añadir a playlist» abierto con estas canciones. */
-  playlistDialog: { tracks: Track[]; hint: string | null; name: string } | null
+  playlistDialog: { tracks: Track[]; hint: string | null; name: string; create: boolean } | null
   /** Aviso breve abajo (se va solo). */
   toast: { id: number; text: string } | null
   navigate(route: Route): void
   /** Abre una pantalla encima de la actual (Atrás vuelve). */
   openPage(route: Route): void
   openSettings(section: SettingsSection): void
-  openPlaylistDialog(tracks: Track[], hint?: string | null, name?: string): void
+  openPlaylistDialog(tracks: Track[], hint?: string | null, name?: string, create?: boolean): void
   closePlaylistDialog(): void
   showToast(text: string): void
   showOnMap(code: string): void
@@ -136,8 +136,8 @@ export const useUi = create<UiStore>((set) => ({
   openPage(route) {
     set((s) => (s.route === route ? {} : { route, stack: [...s.stack, here(s)].slice(-20), nowPlaying: false }))
   },
-  openPlaylistDialog(tracks, hint = null, name = '') {
-    set({ playlistDialog: { tracks: tracks.slice(0, 500), hint, name } })
+  openPlaylistDialog(tracks, hint = null, name = '', create = false) {
+    set({ playlistDialog: { tracks: tracks.slice(0, 500), hint, name, create } })
   },
   closePlaylistDialog() {
     set({ playlistDialog: null })

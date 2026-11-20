@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { CastDevice, CastKind } from '@shared/cast'
 import { useCast } from '../store/cast'
@@ -67,7 +68,9 @@ export function DevicesButton({ variant = 'bar' }: { variant?: 'bar' | 'top' } =
     if (useConnect.getState().conn.ready) useConnect.getState().search()
     useCast.getState().search()
     const onDown = (e: MouseEvent) => {
-      if (!wrap.current?.contains(e.target as Node)) setOpen(false)
+      // El panel lateral vive fuera del botón (portal), así que también cuenta como «dentro».
+      const t = e.target as Element
+      if (!wrap.current?.contains(t) && !t.closest?.('.devices-panel')) setOpen(false)
     }
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
     window.addEventListener('mousedown', onDown)
@@ -98,12 +101,19 @@ export function DevicesButton({ variant = 'bar' }: { variant?: 'bar' | 'top' } =
       >
         <Icon name={casting ? 'cast_connected' : 'devices'} size={variant === 'top' ? 24 : 20} filled={active} />
       </button>
-      {open && <DevicesPanel down={variant === 'top'} onClose={() => setOpen(false)} />}
+      {open &&
+        (variant === 'top' ? (
+          <DevicesPanel down onClose={() => setOpen(false)} />
+        ) : (
+          // Desde la barra de abajo se abre como panel lateral (boceto B), fuera de la barra
+          // para que su cristal o sus transformaciones no lo encierren.
+          createPortal(<DevicesPanel side onClose={() => setOpen(false)} />, document.body)
+        ))}
     </span>
   )
 }
 
-function DevicesPanel({ onClose, down = false }: { onClose(): void; down?: boolean }) {
+function DevicesPanel({ onClose, down = false, side = false }: { onClose(): void; down?: boolean; side?: boolean }) {
   const conn = useConnect((s) => s.conn)
   const role = useConnect((s) => s.role)
   const members = useConnect((s) => s.members)
@@ -145,7 +155,7 @@ function DevicesPanel({ onClose, down = false }: { onClose(): void; down?: boole
   const rttOf = (id: string): number | null => conn.peers.find((p) => p.id === id)?.rtt ?? null
 
   return (
-    <div className={`devices-panel${down ? ' down' : ''}`} role="dialog" aria-label="Conectar a un dispositivo">
+    <div className={`devices-panel${down ? ' down' : ''}${side ? ' side' : ''}`} role="dialog" aria-label="Conectar a un dispositivo">
       <header className="devices-head">
         <div>
           <h2>Conectar a un dispositivo</h2>
@@ -376,22 +386,17 @@ function DevicesPanel({ onClose, down = false }: { onClose(): void; down?: boole
           )}
 
           {center && members.length > 0 && (
-            <div className="devices-control" role="group" aria-label="Quién puede controlar">
-              <span>Quién puede controlar</span>
-              <div className="seg">
-                <button className={controlAll ? 'on' : undefined} aria-pressed={controlAll} onClick={() => store.setControlAll(true)}>
-                  <Icon name="group" size={16} /> Todos
-                </button>
-                <button className={!controlAll ? 'on' : undefined} aria-pressed={!controlAll} onClick={() => store.setControlAll(false)}>
-                  <Icon name="person" size={16} /> Sólo este ordenador
-                </button>
-              </div>
-              <small>
-                {controlAll
-                  ? 'Cualquiera puede pausar o cambiar de canción, de uno en uno: gana el último.'
-                  : 'Los demás sólo escuchan; la música se cambia desde aquí.'}
-              </small>
-            </div>
+            <label className="devices-control">
+              <span>
+                <b>Todos pueden cambiar la música</b>
+                <small>
+                  {controlAll
+                    ? 'Cualquiera puede pausar o cambiar de canción, de uno en uno: gana el último.'
+                    : 'Los demás sólo escuchan; la música se cambia desde este ordenador.'}
+                </small>
+              </span>
+              <input type="checkbox" className="switch" checked={controlAll} onChange={(e) => store.setControlAll(e.target.checked)} />
+            </label>
           )}
 
           {available.length > 0 && <h3 className="devices-section">{center && members.length ? 'Añadir' : 'Tus Dezzy'}</h3>}

@@ -2590,3 +2590,113 @@ button.lib-shortcut {
 /* El modo tarjeta del mini comparte la clase .card con las tarjetas de música: se anula lo de ellas. */
 .mini.card { position: fixed; inset: 0; padding: 0; border-radius: 10px; text-align: initial; }
 .mini.card:hover { background: #121212; }
+
+/* ── Fase 6 · Menú contextual (boceto A): gris compacto, separadores y submenú de playlists ── */
+.ctx-menu { min-width: 260px; max-width: 340px; padding: 4px; border-radius: 4px; background: #282828; box-shadow: 0 16px 24px rgb(0 0 0 / 0.5), 0 6px 8px rgb(0 0 0 / 0.3); }
+.ctx-menu button { height: 40px; padding: 0 12px; border-radius: 2px; color: #e6e6e6; }
+.ctx-menu button .icon { color: #b3b3b3; }
+.ctx-menu button:hover:not(:disabled), .ctx-menu button:focus-visible, .ctx-menu button.open { background: #3e3e3e; color: #fff; }
+.ctx-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctx-more { margin-right: -4px; }
+.ctx-sep { height: 1px; margin: 4px 0; background: #3e3e3e; }
+.ctx-sub { max-height: min(420px, calc(100vh - 16px)); overflow-y: auto; }
+.ctx-loading { padding: 10px 12px; font-size: 13px; color: #b3b3b3; }
+
+/* ── Fase 6 · Añadir a playlist (boceto A): ventana gris con buscador y casillas redondas ── */
+.dialog-scrim { background: rgb(0 0 0 / 0.6); }
+.dialog { background: #282828; border-radius: 8px; padding: 22px 20px 18px; box-shadow: 0 20px 60px rgb(0 0 0 / 0.6); }
+.pl-dialog { width: min(480px, calc(100vw - 48px)); }
+.pl-head { display: flex; align-items: center; gap: 6px; margin-bottom: 14px; }
+.pl-head h2 { flex: 1; margin: 0; font: 700 22px var(--font-display); }
+.pl-head .icon-btn { color: #b3b3b3; }
+.pl-dialog .hint { margin: -8px 0 14px; }
+.pl-search { display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 12px; border-radius: 4px; background: #3e3e3e; color: #9a9a9a; margin-bottom: 10px; }
+.pl-search input { flex: 1; min-width: 0; background: none; border: 0; outline: none; color: #fff; font: inherit; font-size: 14px; }
+.pl-search input::placeholder { color: #9a9a9a; }
+.pl-search:focus-within { box-shadow: inset 0 0 0 1px #fff; }
+.pl-rows { position: relative; max-height: 320px; overflow-y: auto; display: flex; flex-direction: column; margin: 0 -4px; }
+.pl-row { display: flex; align-items: center; gap: 12px; padding: 6px 8px; border-radius: 4px; text-align: left; font-size: 14px; color: #fff; }
+.pl-row:hover:not(:disabled) { background: #3e3e3e; }
+.pl-row img, .pl-row .pl-ph { width: 44px; height: 44px; border-radius: 4px; object-fit: cover; flex: none; display: grid; place-items: center; background: #3e3e3e; color: #b3b3b3; }
+.pl-row:first-child .pl-ph { color: #fff; }
+.pl-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-check { width: 22px; height: 22px; border-radius: 50%; flex: none; box-shadow: inset 0 0 0 2px #727272; display: grid; place-items: center; }
+.pl-check.on { box-shadow: none; background: var(--primary); color: var(--on-primary); }
+.pl-loading { padding: 10px 8px; font-size: 13px; color: #b3b3b3; }
+.pl-field { border-radius: 4px; background: #3e3e3e; }
+.pl-field:focus-within { outline: 1px solid #fff; }
+.pl-cover { border-radius: 4px; background: #3e3e3e; box-shadow: 0 4px 60px rgb(0 0 0 / 0.5); }
+.pl-warn { border-radius: 4px; background: #3e3e3e; }
+.dialog footer { gap: 10px; }
+.dialog footer .btn.filled { background: #fff; color: #000; border-radius: 20px; font-weight: 700; }
+.dialog footer .btn.filled:hover:not(:disabled) { transform: scale(1.04); }
+.dialog footer .btn.text { color: #b3b3b3; font-weight: 700; }
+.dialog footer .btn.text:hover { color: #fff; }
+
+/* Aviso: píldora blanca abajo en el centro. */
+.toast { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-radius: 8px; background: #fff; color: #000; font-weight: 500; box-shadow: 0 10px 30px rgb(0 0 0 / 0.5); }
+
+/* ── Fase 6 · Compartir (boceto A): tarjeta a la izquierda, pestañas y acciones a la derecha ── */
+.sharesheet.share-a { width: min(760px, 94vw); flex-direction: row; align-items: stretch; gap: 24px; padding: 22px; background: #282828; border-radius: 8px; }
+.share-a .sharecard { height: min(62vh, 400px); border-radius: 12px; flex: none; }
+.share-side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+.share-side header { display: flex; align-items: center; justify-content: space-between; }
+.share-side header b { font: 700 22px var(--font-display); }
+.share-side header .dzib { color: #b3b3b3; }
+.share-tabs { display: flex; gap: 8px; }
+.share-tabs button { height: 32px; padding: 0 14px; border-radius: 16px; background: rgb(255 255 255 / 0.1); color: #fff; font-size: 13px; font-weight: 500; }
+.share-tabs button:hover:not(:disabled) { background: rgb(255 255 255 / 0.16); }
+.share-tabs button.on { background: #fff; color: #000; }
+.share-tabs button:disabled { opacity: 0.4; cursor: default; }
+.share-hint { margin: 0; font-size: 13px; color: #b3b3b3; }
+.share-a .shareact { margin-top: auto; flex-direction: column; gap: 2px; }
+.share-a .shareact button { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 12px; border-radius: 4px; color: #e6e6e6; font-size: 14px; text-align: left; }
+.share-a .shareact button .icon { color: #b3b3b3; }
+.share-a .shareact button:hover { background: #3e3e3e; color: #fff; }
+.share-a .sharemsg { min-height: 18px; color: #b3b3b3; }
+
+/* ── Fase 6 · Dispositivos (boceto B): panel lateral a la derecha, como la cola ── */
+.devices-panel.side {
+  position: fixed; top: var(--titlebar-h, 64px); right: 8px; bottom: calc(var(--player-h, 80px) + 16px); width: 380px; max-height: none; z-index: 120;
+  padding: 16px 8px 0; border-radius: 8px; background: #121212; box-shadow: -8px 0 30px rgb(0 0 0 / 0.35); gap: 2px;
+}
+.devices-panel.side .devices-head { padding: 0 8px 8px; }
+.devices-panel.side .devices-head h2 { font: 700 16px var(--font-display, var(--font)); }
+.devices-panel.side .devices-section { margin: 14px 8px 4px; font-weight: 700; color: #b3b3b3; }
+.devices-panel.side .device-row, .devices-panel.side .device-main { border-radius: 6px; }
+.devices-panel.side .device-row.current { background: rgb(242 96 109 / 0.1); }
+.devices-panel.side button.device-main:hover:not(:disabled) { background: #2a2a2a; }
+.devices-panel.side .device-icon { border-radius: 8px; }
+.devices-control { flex-direction: row; align-items: center; gap: 12px; padding: 12px; cursor: pointer; }
+.devices-control > span { flex: 1; display: flex; flex-direction: column; gap: 2px; font-weight: 400; }
+.devices-control b { font-size: 13px; font-weight: 600; }
+.devices-panel.side .devices-control { position: sticky; bottom: 0; margin: 8px -8px 0; padding: 14px 16px; border-radius: 0; background: #121212; border-top: 1px solid #2a2a2a; }
+.devices-panel.side > :last-child { margin-bottom: 12px; }
+.devices-panel.side > .devices-control:last-child { margin-bottom: 0; }
+
+/* Fase 6 en tema claro: las mismas piezas en blanco. */
+[data-theme='light'] .ctx-menu, [data-theme='light'] .dialog, [data-theme='light'] .sharesheet.share-a, [data-theme='light'] .devices-panel.side { background: #fff; color: #121212; box-shadow: 0 16px 40px rgb(0 0 0 / 0.18); }
+[data-theme='light'] .ctx-menu button, [data-theme='light'] .pl-row, [data-theme='light'] .share-a .shareact button { color: #121212; }
+[data-theme='light'] .ctx-menu button .icon, [data-theme='light'] .share-a .shareact button .icon, [data-theme='light'] .pl-head .icon-btn, [data-theme='light'] .share-side header .dzib { color: #6a6a6a; }
+[data-theme='light'] .ctx-menu button:hover:not(:disabled), [data-theme='light'] .ctx-menu button:focus-visible, [data-theme='light'] .ctx-menu button.open,
+[data-theme='light'] .pl-row:hover:not(:disabled), [data-theme='light'] .share-a .shareact button:hover, [data-theme='light'] .devices-panel.side button.device-main:hover:not(:disabled) { background: #f0f0f0; color: #000; }
+[data-theme='light'] .ctx-sep { background: #e5e5e5; }
+[data-theme='light'] .pl-search, [data-theme='light'] .pl-field, [data-theme='light'] .pl-cover, [data-theme='light'] .pl-warn, [data-theme='light'] .pl-row img, [data-theme='light'] .pl-row .pl-ph { background: #f0f0f0; color: #6a6a6a; }
+[data-theme='light'] .pl-row:first-child .pl-ph { color: #121212; }
+[data-theme='light'] .pl-search input, [data-theme='light'] .pl-field input { color: #121212; }
+[data-theme='light'] .pl-search:focus-within { box-shadow: inset 0 0 0 1px #121212; }
+[data-theme='light'] .pl-field:focus-within { outline-color: #121212; }
+[data-theme='light'] .dialog footer .btn.filled { background: #121212; color: #fff; }
+[data-theme='light'] .dialog footer .btn.text { color: #6a6a6a; }
+[data-theme='light'] .dialog footer .btn.text:hover { color: #000; }
+[data-theme='light'] .toast { background: #121212; color: #fff; }
+[data-theme='light'] .share-tabs button { background: rgb(0 0 0 / 0.07); color: #121212; }
+[data-theme='light'] .share-tabs button.on { background: #121212; color: #fff; }
+[data-theme='light'] .share-hint, [data-theme='light'] .share-a .sharemsg, [data-theme='light'] .ctx-loading, [data-theme='light'] .pl-loading { color: #6a6a6a; }
+[data-theme='light'] .devices-panel.side .devices-section { color: #6a6a6a; }
+[data-theme='light'] .devices-panel.side .devices-control { background: #fff; border-top-color: #e5e5e5; }
+.pl-dialog .pl-cover { width: 120px; height: 120px; }
+.pl-dialog .pl-fields .segmented { align-self: stretch; display: flex; }
+.pl-dialog .pl-fields .segmented button { flex: 1; min-width: 0; white-space: nowrap; padding: 0 6px; gap: 4px; font-size: 13px; }
+[data-dezzy='true'] .devices-panel.side { background: rgba(var(--dz-glass), 0.82); backdrop-filter: blur(24px) saturate(1.6); border: 1px solid var(--dz-rim); }
+[data-dezzy='true'] .devices-panel.side .devices-control { background: transparent; }
