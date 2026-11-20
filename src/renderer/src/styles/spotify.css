@@ -2700,3 +2700,146 @@ button.lib-shortcut {
 .pl-dialog .pl-fields .segmented button { flex: 1; min-width: 0; white-space: nowrap; padding: 0 6px; gap: 4px; font-size: 13px; }
 [data-dezzy='true'] .devices-panel.side { background: rgba(var(--dz-glass), 0.82); backdrop-filter: blur(24px) saturate(1.6); border: 1px solid var(--dz-rim); }
 [data-dezzy='true'] .devices-panel.side .devices-control { background: transparent; }
+
+/* ── Fase 7 · Reproduciendo a pantalla completa (boceto B) ──
+   Tapa toda la ventana, barras incluidas, como la pantalla completa de Spotify. */
+.np.np-b {
+  inset: 0;
+  padding: 0;
+  z-index: 110;
+  background: #000;
+}
+.np.np-b .dz {
+  border-radius: 0;
+}
+.np-b .dztop {
+  height: var(--titlebar-h, 64px);
+  flex: none;
+  padding: 0 16px;
+  /* Deja sitio a los botones de la ventana (minimizar, maximizar, cerrar). */
+  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 16px);
+  -webkit-app-region: drag;
+}
+.np-b .dztop button {
+  -webkit-app-region: no-drag;
+}
+.np-b .dztop-side {
+  flex: 1;
+  display: flex;
+}
+.np-b .dztop-side.end {
+  justify-content: flex-end;
+}
+.np-b .dzmain {
+  padding: 8px 64px 16px;
+  min-height: 0;
+  overflow: hidden;
+}
+.np-b .dzleft {
+  justify-content: center;
+  align-self: stretch;
+  min-height: 0;
+}
+.np-b .artcard {
+  width: min(440px, 100%, calc(100vh - 340px));
+  border-radius: 8px;
+}
+.np-b .dzbottom {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 64px 24px;
+}
+.np-b .dzti {
+  margin: 0;
+  gap: 16px;
+}
+.np-b .dzti .t {
+  flex: 0 1 auto;
+}
+.np-b .dzti b {
+  font-size: 32px;
+}
+.dzlike {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: rgb(255 255 255 / 0.75);
+  flex: none;
+  align-self: flex-end;
+}
+.dzlike:hover {
+  color: #fff;
+}
+.dzlike.on {
+  color: var(--primary);
+}
+.dzseek {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  color: rgb(255 255 255 / 0.7);
+  font-variant-numeric: tabular-nums;
+}
+.dzseek .seek2 {
+  flex: 1;
+  margin: 0;
+}
+.dzctl {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+}
+.dzq .q {
+  font: 500 11px ui-monospace, 'Cascadia Mono', monospace;
+  letter-spacing: 0.04em;
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.12);
+}
+.np.np-b .dztrans {
+  display: flex;
+  gap: 22px;
+}
+.np-b .dztrans .bg1 {
+  width: 48px;
+  height: 48px;
+}
+.np-b .dztrans .pp {
+  width: 64px;
+  height: 64px;
+  background: #fff;
+  color: #000;
+}
+.np-b .dztrans .pp:hover:not(:disabled) {
+  background: #fff;
+  transform: scale(1.04);
+}
+.np-b .dztrans .sm.on {
+  color: var(--primary);
+}
+.dzend {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+}
+.dzend button {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: rgb(255 255 255 / 0.8);
+}
+.dzend button:hover {
+  color: #fff;
+  background: rgb(255 255 255 / 0.1);
+}
+.dzend .range.volume {
+  width: 120px;
+}

@@ -5,11 +5,11 @@ import { hiRes } from '../lib/art'
 import { useAccounts } from '../store/accounts'
 import { currentTrack, formatTime, usePlayer } from '../store/player'
 import { useUi, type Route } from '../store/ui'
-import { useTogether } from '../store/together'
 import { Avatar } from './Brand'
 import { Icon } from './Icon'
 import { AppIcon } from './AppIcon'
 import { DevicesButton } from './DevicesPanel'
+import { playerToolsMenu, useMenu } from './Menu'
 import { openArtistByName, openItem } from '../lib/open'
 
 /** Franja superior arrastrable; los botones de ventana los pinta el sistema encima. */
@@ -46,6 +46,7 @@ export function AppBar() {
   const query = useUi((s) => s.searchQuery)
   const setQuery = useUi((s) => s.setSearchQuery)
   const searchInput = useRef<HTMLInputElement>(null)
+  const more = useMenu()
 
   // Ctrl K (o Cmd K) abre Buscar desde cualquier pantalla.
   useEffect(() => {
@@ -128,6 +129,10 @@ export function AppBar() {
         >
           <Icon name="settings" filled={route === 'settings'} size={22} />
         </button>
+        <button className="appbar-icon" aria-label="Más" title="Mini reproductor, visualizador, temporizador…" onClick={(e) => more.open(e, playerToolsMenu())}>
+          <Icon name="apps" size={22} />
+        </button>
+        {more.node}
         <button className="account-button appbar-avatar" onClick={() => navigate('settings')} aria-label="Cuentas y ajustes" title={youtube?.name ?? 'Cuenta'}>
           <Avatar src={youtube?.avatar ?? null} name={youtube?.name ?? null} size={32} />
         </button>
@@ -294,7 +299,7 @@ export function TopBar({ children }: { children?: ReactNode }) {
 }
 
 /** Barra de rango con el tramo recorrido pintado (las barras nativas no lo hacen). */
-function Range({
+export function Range({
   value,
   max,
   onChange,
@@ -345,7 +350,14 @@ export function PlayerBar() {
   return (
     <footer className="player" aria-label="Reproductor">
       <div className="now-playing">
-        <button className="cover-btn" disabled={!has} aria-label="Abrir Reproduciendo" title="Abrir Reproduciendo" onClick={() => ui.setNowPlaying(true)}>
+        <button
+          className="cover-btn"
+          disabled={!has}
+          aria-label="Panel Reproduciendo"
+          aria-pressed={ui.nowPanelOpen && !ui.queueOpen}
+          title="Reproduciendo"
+          onClick={() => ui.toggleNowPanel()}
+        >
           {has && (
             <span className={`cover-peek prev${prevArt ? '' : ' empty'}`} aria-hidden="true">
               {prevArt && <img src={hiRes(prevArt, 226)} alt="" referrerPolicy="no-referrer" />}
@@ -363,7 +375,7 @@ export function PlayerBar() {
               <Icon name="music_note" />
             </span>
           )}
-          {has && <Icon name="open_in_full" size={18} className="cover-open" />}
+          {has && <Icon name="view_sidebar" size={18} className="cover-open" />}
         </button>
         <div className="now-playing-text">
           <b title={track?.title}>{track?.title ?? 'Nada sonando'}</b>
@@ -439,23 +451,14 @@ export function PlayerBar() {
       </div>
       <div className="player-extra">
         <button
-          className={ui.nowPanelOpen && !ui.queueOpen ? 'on' : undefined}
-          aria-label="Panel Reproduciendo"
-          aria-pressed={ui.nowPanelOpen && !ui.queueOpen}
-          title="Reproduciendo"
-          onClick={() => ui.toggleNowPanel()}
-        >
-          <Icon name="view_sidebar" size={20} />
-        </button>
-        <button
           disabled={!has}
           className={ui.nowPlaying ? 'on' : undefined}
-          aria-label={ui.nowPlaying ? 'Cerrar Reproduciendo' : 'Reproduciendo a pantalla completa'}
+          aria-label="Letra"
           aria-pressed={ui.nowPlaying}
-          title={ui.nowPlaying ? 'Cerrar Reproduciendo' : 'Reproduciendo con letra'}
+          title="Letra"
           onClick={() => ui.setNowPlaying(!ui.nowPlaying)}
         >
-          <Icon name={ui.nowPlaying ? 'close_fullscreen' : 'lyrics'} size={20} />
+          <Icon name="mic" size={20} />
         </button>
         <button
           className={ui.queueOpen ? 'on' : undefined}
@@ -467,7 +470,6 @@ export function PlayerBar() {
           <Icon name="queue_music" size={20} />
         </button>
         <DevicesButton />
-        <TogetherButton />
         <button aria-label={p.muted ? 'Activar sonido' : 'Silenciar'} title="Volumen" onClick={p.toggleMute}>
           <Icon name={volumeIcon} size={20} />
         </button>
@@ -484,18 +486,3 @@ export function PlayerBar() {
   )
 }
 
-/** Abre «Escuchar juntos»; se marca cuando hay una sala activa. */
-function TogetherButton() {
-  const navigate = useUi((s) => s.navigate)
-  const inRoom = useTogether((s) => s.state.status === 'in-room')
-  return (
-    <button
-      aria-label={inRoom ? 'Escuchar juntos, en una sala' : 'Escuchar juntos'}
-      title="Escuchar juntos"
-      className={inRoom ? 'on' : undefined}
-      onClick={() => navigate('together')}
-    >
-      <Icon name="groups" size={20} filled={inRoom} />
-    </button>
-  )
-}

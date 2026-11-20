@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import type { Track } from '@shared/music'
+import type { LyricLine, Track } from '@shared/music'
+import type { ShareKind } from '../components/ShareSheet'
 
 export type Route =
   | 'home'
@@ -84,6 +85,10 @@ interface UiStore {
   nowPanelOpen: boolean
   /** Reproduciendo a pantalla completa. */
   nowPlaying: boolean
+  /** Visualizador abierto (desde Reproduciendo o el menú «Más»). */
+  visualizer: boolean
+  /** Hoja «Compartir» abierta, con la letra si viene de ella. */
+  share: { kind: ShareKind; lines: LyricLine[] | null } | null
   /** «Tu biblioteca» plegada a una columna de portadas. */
   libCollapsed: boolean
   /** Apartado de Ajustes que se abre la próxima vez. */
@@ -109,6 +114,9 @@ interface UiStore {
   toggleQueue(open?: boolean): void
   toggleNowPanel(open?: boolean): void
   setNowPlaying(open: boolean): void
+  setVisualizer(open: boolean): void
+  openShare(kind: ShareKind, lines?: LyricLine[] | null): void
+  closeShare(): void
   toggleLibrary(): void
 }
 
@@ -124,6 +132,8 @@ export const useUi = create<UiStore>((set) => ({
   onboardingDone: readOnboarding(),
   mapFocus: null,
   queueOpen: false,
+  visualizer: false,
+  share: null,
   nowPanelOpen: readNowPanel(),
   nowPlaying: false,
   libCollapsed: readLibCollapsed(),
@@ -196,6 +206,15 @@ export const useUi = create<UiStore>((set) => ({
   },
   setNowPlaying(nowPlaying) {
     set({ nowPlaying })
+  },
+  setVisualizer(visualizer) {
+    set({ visualizer })
+  },
+  openShare(kind, lines = null) {
+    set({ share: { kind, lines } })
+  },
+  closeShare() {
+    set({ share: null })
   },
   toggleLibrary() {
     set((s) => {

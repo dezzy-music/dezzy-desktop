@@ -3,7 +3,7 @@ import { useEffect } from 'react'
 import { AppBar, LibraryPanel, PlayerBar, TitleBar } from './components/Layout'
 import { ArtistScreen } from './screens/Artist'
 import { CollectionScreen } from './screens/Collection'
-import { NowPlaying } from './components/NowPlaying'
+import { NowPlaying, PlayerOverlays } from './components/NowPlaying'
 import { SidePanel } from './components/SidePanel'
 import { HomeScreen } from './screens/Home'
 import { LibraryScreen } from './screens/Library'
@@ -82,6 +82,7 @@ export function App() {
       <ConnectStrip />
       <PlayerBar />
       {nowPlaying && <NowPlaying />}
+      <PlayerOverlays />
       <PlaylistDialog />
       <Toast />
     </div>

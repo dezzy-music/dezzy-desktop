@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type WheelEvent as ReactWheelEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode, type WheelEvent as ReactWheelEvent } from 'react'
 import { hiRes } from '../lib/art'
 import type { LyricLine, LyricsResult, Track } from '@shared/music'
-import { openMini } from '../lib/miniBridge'
 import { openArtistByName } from '../lib/open'
 import { dominantColor } from '../lib/palette'
 import { useLikes, useLiked } from '../store/likes'
@@ -9,11 +8,12 @@ import { audioTime, currentTrack, formatTime, usePlayer } from '../store/player'
 import { useSettings } from '../store/settings'
 import { useUi } from '../store/ui'
 import { Icon } from './Icon'
-import { trackMenu, useMenu } from './Menu'
-import { ShareSheet, type ShareKind } from './ShareSheet'
+import { playerToolsMenu, trackMenu, useMenu } from './Menu'
+import { ShareSheet } from './ShareSheet'
 import { VideoPane } from './VideoPane'
 import { Visualizer } from './Visualizer'
 import { DevicesButton } from './DevicesPanel'
+import { Range } from './Layout'
 
 const SCALE_KEY = 'dezzy.lyrics.scale'
 
@@ -38,33 +38,19 @@ function readScale(): number {
   }
 }
 
-/** Reproductor Dezzy a pantalla completa, versión horizontal de DezzyPlayer en Android. */
+/** Reproduciendo a pantalla completa (boceto B): toda la ventana, como la pantalla completa de Spotify. */
 export function NowPlaying() {
   const p = usePlayer()
   const track = currentTrack(p)
   const close = () => useUi.getState().setNowPlaying(false)
   const disableBlur = useSettings((s) => s.disableBlur)
+  const overlay = useUi((s) => s.share !== null || s.visualizer)
   const [showLyrics, setShowLyrics] = useState(true)
-  const [tint, setTint] = useState<string | null>(null)
+  const tint = useTint(track?.thumbnail)
   const [mode, setMode] = useState<'song' | 'video'>('song')
-  const [share, setShare] = useState<ShareKind | null>(null)
-  const [viz, setViz] = useState(false)
   const [lines, setLines] = useState<LyricLine[] | null>(null)
   const liked = useLiked(track)
   const menu = useMenu()
-  const overlay = share !== null || viz
-
-  useEffect(() => {
-    if (!track?.thumbnail) {
-      setTint(null)
-      return
-    }
-    let alive = true
-    void dominantColor(track.thumbnail).then((c) => alive && setTint(c))
-    return () => {
-      alive = false
-    }
-  }, [track?.thumbnail])
 
   // Atajos propios de Reproduciendo: L, V, Z y Esc. Espacio, flechas, M… son los de Ajustes › Atajos.
   useEffect(() => {
@@ -77,7 +63,7 @@ export function NowPlaying() {
       else if (e.key.toLowerCase() === 'v') setMode((m) => (m === 'song' ? 'video' : 'song'))
       else if (e.key === 'F11' || e.key.toLowerCase() === 'z') {
         e.preventDefault()
-        setViz(true)
+        useUi.getState().setVisualizer(true)
       }
     }
     window.addEventListener('keydown', onKey)
@@ -92,12 +78,22 @@ export function NowPlaying() {
   const playing = p.status === 'playing'
   const loading = p.status === 'loading'
   const duration = p.duration || track.duration || 0
+  const level = p.muted ? 0 : p.volume
+  const volumeIcon = level === 0 ? 'volume_off' : level < 0.5 ? 'volume_down' : 'volume_up'
   const style = { '--tint': tint ?? '#3a2a2b' } as CSSProperties
-  // Modo canción: carátula, degradado y letra. Modo video: el videoclip. El Canvas sólo se ve
-  // en el panel derecho con el reproductor cerrado (NowPanel).
+
+  // «⋯»: las acciones de la canción y, al final, lo propio de Dezzy.
+  const more = (e: ReactMouseEvent) =>
+    menu.open(
+      e,
+      trackMenu(track, [
+        { label: showLyrics ? 'Ocultar letra' : 'Mostrar letra', icon: 'mic', onClick: () => setShowLyrics(!showLyrics) },
+        ...playerToolsMenu({ fullscreen: false }),
+      ]),
+    )
 
   return (
-    <div className="np" role="dialog" aria-label="Reproduciendo" style={style}>
+    <div className="np np-b" role="dialog" aria-label="Reproduciendo" style={style}>
       <div className="dz">
         {disableBlur || !track.thumbnail ? (
           <div className="dz-flat" />
@@ -107,31 +103,20 @@ export function NowPlaying() {
         <div className="dz-vig" />
 
         <div className="dztop">
-          <button className="dzib" aria-label="Cerrar Reproduciendo" title="Cerrar (Esc)" onClick={close}>
-            <Icon name="keyboard_arrow_down" />
-          </button>
-          <div className="mid">
-            <button className="dzib" aria-label="Compartir" title="Compartir" onClick={() => setShare('song')}>
-              <Icon name="share" />
+          <span className="dztop-side" />
+          <span className="svpill" role="group" aria-label="Canción o video">
+            <button className={mode === 'song' ? 'on' : undefined} aria-pressed={mode === 'song'} onClick={() => setMode('song')}>
+              <Icon name="music_note" size={18} />
+              Canción
             </button>
-            <span className="svpill" role="group" aria-label="Canción o video">
-              <button className={mode === 'song' ? 'on' : undefined} aria-pressed={mode === 'song'} onClick={() => setMode('song')}>
-                <Icon name="music_note" size={18} />
-                Canción
-              </button>
-              <button className={mode === 'video' ? 'on' : undefined} aria-pressed={mode === 'video'} title="Videoclip (V)" onClick={() => setMode('video')}>
-                <Icon name="smart_display" size={18} />
-                Video
-              </button>
-            </span>
-            <button className="dzib" aria-label="Visualizador" title="Visualizador (Z o F11)" onClick={() => setViz(true)}>
-              <Icon name="auto_awesome" />
+            <button className={mode === 'video' ? 'on' : undefined} aria-pressed={mode === 'video'} title="Videoclip (V)" onClick={() => setMode('video')}>
+              <Icon name="smart_display" size={18} />
+              Video
             </button>
-          </div>
-          <span className="dztop-end">
-            <DevicesButton variant="top" />
-            <button className="dzib" aria-label="Mini reproductor" title="Mini reproductor (M)" onClick={openMini}>
-              <Icon name="open_in_new" />
+          </span>
+          <span className="dztop-side end">
+            <button className="dzib" aria-label="Más opciones" title="Más opciones" onClick={more}>
+              <Icon name="more_horiz" />
             </button>
           </span>
         </div>
@@ -149,57 +134,52 @@ export function NowPlaying() {
                 )}
               </div>
             )}
-            <div className="dzti">
-              <div className="t">
-                <b title={track.title}>{track.title}</b>
-                <button className="dzartist" onClick={() => openArtistByName(track.artists)} title="Ir al artista">
-                  {track.artists}
-                </button>
-              </div>
-              <button className="dzround" aria-label="Más opciones" onClick={(e) => menu.open(e, trackMenu(track))}>
-                <Icon name="more_horiz" />
-              </button>
-              <button
-                className={`dzround${liked ? ' liked' : ''}`}
-                aria-label={liked ? 'Quitar me gusta' : 'Me gusta'}
-                aria-pressed={liked}
-                onClick={() => useLikes.getState().toggle(track)}
-              >
-                <Icon name="favorite" filled={liked} />
+          </div>
+          {showLyrics && <Lyrics track={track} onLines={setLines} onShare={() => useUi.getState().openShare('lyrics', lines)} />}
+        </div>
+
+        <div className="dzbottom">
+          <div className="dzti">
+            <div className="t">
+              <b title={track.title}>{track.title}</b>
+              <button className="dzartist" onClick={() => (close(), openArtistByName(track.artists))} title="Ir al artista">
+                {track.artists}
               </button>
             </div>
+            <button
+              className={`dzlike${liked ? ' on' : ''}`}
+              aria-label={liked ? 'Quitar me gusta' : 'Me gusta'}
+              aria-pressed={liked}
+              onClick={() => useLikes.getState().toggle(track)}
+            >
+              <Icon name="favorite" filled={liked} />
+            </button>
+          </div>
+          <div className="dzseek">
+            <span>{formatTime(p.position)}</span>
             <Seek position={p.position} duration={duration} onSeek={p.seek} disabled={!duration} />
-            <div className="dztimes">
-              <span>{formatTime(p.position)}</span>
+            <span>{formatTime(duration)}</span>
+          </div>
+          <div className="dzctl">
+            <span className="dzq">
               {p.stream && (
                 <span className="q">
                   {p.stream.codec} • {p.stream.kbps} kbps
                 </span>
               )}
-              <span>{formatTime(duration)}</span>
-            </div>
+            </span>
             <div className="dztrans">
-              <button
-                className={`sm${p.original ? ' on' : ''}`}
-                aria-label="Aleatorio"
-                aria-pressed={Boolean(p.original)}
-                onClick={p.toggleShuffle}
-              >
+              <button className={`sm${p.original ? ' on' : ''}`} aria-label="Aleatorio" aria-pressed={Boolean(p.original)} onClick={p.toggleShuffle}>
                 <Icon name="shuffle" />
               </button>
               <button className="bg1" aria-label="Anterior" onClick={p.prev}>
-                <Icon name="fast_rewind" filled size={44} />
+                <Icon name="skip_previous" filled size={36} />
               </button>
               <button className="pp" aria-label={playing || loading ? 'Pausar' : 'Reproducir'} onClick={p.toggle}>
-                {loading ? <span className="spinner big" aria-hidden="true" /> : <Icon name={playing ? 'pause' : 'play_arrow'} filled size={64} />}
+                {loading ? <span className="spinner" aria-hidden="true" /> : <Icon name={playing ? 'pause' : 'play_arrow'} filled size={38} />}
               </button>
-              <button
-                className="bg1"
-                aria-label="Siguiente"
-                disabled={p.index >= p.queue.length - 1 && p.repeat !== 'all'}
-                onClick={p.next}
-              >
-                <Icon name="fast_forward" filled size={44} />
+              <button className="bg1" aria-label="Siguiente" disabled={p.index >= p.queue.length - 1 && p.repeat !== 'all'} onClick={p.next}>
+                <Icon name="skip_next" filled size={36} />
               </button>
               <button
                 className={`sm${p.repeat !== 'off' ? ' on' : ''}`}
@@ -209,37 +189,53 @@ export function NowPlaying() {
                 <Icon name={p.repeat === 'one' ? 'repeat_one' : 'repeat'} />
               </button>
             </div>
-            <div className="dzrow">
-              <button
-                className="dzround flat"
-                aria-label="Cola"
-                title="Cola"
-                onClick={() => {
-                  close()
-                  useUi.getState().toggleQueue(true)
-                }}
-              >
-                <Icon name="list" />
+            <div className="dzend">
+              <DevicesButton />
+              <button aria-label={p.muted ? 'Activar sonido' : 'Silenciar'} title="Volumen" onClick={p.toggleMute}>
+                <Icon name={volumeIcon} size={22} />
               </button>
-              <SplitPill />
-              <button
-                className={`dzround${showLyrics ? ' act' : ''}`}
-                aria-label={showLyrics ? 'Ocultar letra' : 'Mostrar letra'}
-                aria-pressed={showLyrics}
-                title="Letras (L)"
-                onClick={() => setShowLyrics(!showLyrics)}
-              >
-                <Icon name="lyrics" filled={showLyrics} />
+              <Range className="volume" value={level} max={1} label="Volumen" valueText={`${Math.round(level * 100)} %`} onChange={p.setVolume} />
+              <button aria-label="Salir de pantalla completa" title="Salir (Esc)" onClick={close}>
+                <Icon name="close_fullscreen" size={22} />
               </button>
             </div>
           </div>
-          {showLyrics && <Lyrics track={track} onLines={setLines} onShare={() => setShare('lyrics')} />}
         </div>
       </div>
-      {share && <ShareSheet track={track} tint={tint ?? '#3a2a2b'} lines={lines} initial={share} onClose={() => setShare(null)} />}
-      {viz && <Visualizer track={track} tint={tint ?? '#3a2a2b'} onClose={() => setViz(false)} />}
       {menu.node}
     </div>
+  )
+}
+
+/** Color dominante de la carátula. */
+function useTint(thumbnail: string | null | undefined): string | null {
+  const [tint, setTint] = useState<string | null>(null)
+  useEffect(() => {
+    if (!thumbnail) {
+      setTint(null)
+      return
+    }
+    let alive = true
+    void dominantColor(thumbnail).then((c) => alive && setTint(c))
+    return () => {
+      alive = false
+    }
+  }, [thumbnail])
+  return tint
+}
+
+/** Visualizador y «Compartir», que se pueden abrir desde Reproduciendo o desde el menú «Más» de arriba. */
+export function PlayerOverlays() {
+  const track = usePlayer(currentTrack)
+  const share = useUi((s) => s.share)
+  const visualizer = useUi((s) => s.visualizer)
+  const tint = useTint(share || visualizer ? track?.thumbnail : undefined) ?? '#3a2a2b'
+  if (!track) return null
+  return (
+    <>
+      {share && <ShareSheet track={track} tint={tint} lines={share.lines} initial={share.kind} onClose={() => useUi.getState().closeShare()} />}
+      {visualizer && <Visualizer track={track} tint={tint} onClose={() => useUi.getState().setVisualizer(false)} />}
+    </>
   )
 }
 
@@ -288,94 +284,6 @@ const WAVE = (() => {
   for (let x = 0; x < 2000; x += 20) d += ` Q${x + 5} 2 ${x + 10} 8 T${x + 20} 8`
   return d
 })()
-
-/** Volumen | Temporizador, la píldora partida del móvil. */
-function SplitPill() {
-  const volume = usePlayer((s) => s.volume)
-  const muted = usePlayer((s) => s.muted)
-  const sleep = usePlayer((s) => s.sleep)
-  const setVolume = usePlayer((s) => s.setVolume)
-  const setSleep = usePlayer((s) => s.setSleep)
-  const [open, setOpen] = useState<'volume' | 'sleep' | null>(null)
-  const [, tick] = useState(0)
-  const ref = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!sleep?.at) return
-    const id = window.setInterval(() => tick((n) => n + 1), 15_000)
-    return () => window.clearInterval(id)
-  }, [sleep?.at])
-
-  useEffect(() => {
-    if (!open) return
-    const onDown = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(null)
-    window.addEventListener('mousedown', onDown)
-    return () => window.removeEventListener('mousedown', onDown)
-  }, [open])
-
-  const level = muted ? 0 : volume
-  const left = sleep?.at ? Math.max(1, Math.round((sleep.at - Date.now()) / 60_000)) : null
-  const icon = level === 0 ? 'volume_off' : level < 0.5 ? 'volume_down' : 'volume_up'
-
-  return (
-    <div className="dzsplit-wrap" ref={ref}>
-      <span className="dzsplit">
-        <button
-          aria-label={`Volumen, ${Math.round(level * 100)} %`}
-          title="Volumen (también con la rueda)"
-          onClick={() => setOpen(open === 'volume' ? null : 'volume')}
-          onWheel={(e) => setVolume(volume + (e.deltaY < 0 ? 0.05 : -0.05))}
-        >
-          <Icon name={icon} size={20} />
-        </button>
-        <i />
-        <button
-          className={sleep ? 'act' : undefined}
-          aria-label={sleep ? `Temporizador activo${left ? `, ${left} min` : ', al acabar la canción'}` : 'Temporizador'}
-          title="Temporizador"
-          onClick={() => setOpen(open === 'sleep' ? null : 'sleep')}
-        >
-          <Icon name="bedtime" size={20} filled={Boolean(sleep)} />
-          {sleep && <small>{left ? `${left}′` : 'fin'}</small>}
-        </button>
-      </span>
-      {open === 'volume' && (
-        <div className="dzpop" role="dialog" aria-label="Volumen">
-          <b>{Math.round(level * 100)} %</b>
-          <input
-            type="range"
-            className="range"
-            min={0}
-            max={1}
-            step={0.01}
-            value={level}
-            aria-label="Volumen"
-            style={{ '--pct': `${level * 100}%` } as CSSProperties}
-            onChange={(e) => setVolume(Number(e.target.value))}
-            autoFocus
-          />
-        </div>
-      )}
-      {open === 'sleep' && (
-        <div className="dzpop list" role="menu" aria-label="Temporizador">
-          {[15, 30, 45, 60].map((m) => (
-            <button key={m} role="menuitem" onClick={() => (setSleep(m), setOpen(null))}>
-              {m} min
-            </button>
-          ))}
-          <button role="menuitem" onClick={() => (setSleep('end'), setOpen(null))}>
-            Al acabar la canción
-          </button>
-          {sleep && (
-            <button role="menuitem" className="danger" onClick={() => (setSleep(null), setOpen(null))}>
-              Desactivar
-            </button>
-          )}
-        </div>
-      )}
-    </div>
-  )
-}
 
 type LyricsState = { status: 'loading' } | { status: 'done'; result: LyricsResult }
 

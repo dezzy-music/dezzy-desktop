@@ -3,7 +3,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactM
 import type { Track } from '@shared/music'
 import { openArtistByName } from '../lib/open'
 import { useAccounts } from '../store/accounts'
-import { usePlayer } from '../store/player'
+import { openMini } from '../lib/miniBridge'
+import { usePlayer, currentTrack } from '../store/player'
 import { useUi } from '../store/ui'
 import { Icon } from './Icon'
 
@@ -198,4 +199,38 @@ export function trackMenu(track: Track, extra: MenuItem[] = []): MenuItem[] {
     },
     ...extra.map((item, i) => (i === 0 ? { ...item, sep: true } : item)),
   ]
+}
+
+/** Opciones del temporizador para un submenú. */
+export async function sleepItems(): Promise<MenuItem[]> {
+  const p = usePlayer.getState()
+  const items: MenuItem[] = [15, 30, 45, 60].map((m) => ({ label: `${m} minutos`, icon: 'timer', onClick: () => p.setSleep(m) }))
+  items.push({ label: 'Al acabar la canción', icon: 'music_note', onClick: () => p.setSleep('end') })
+  if (p.sleep) items.push({ label: 'Desactivar', icon: 'timer_off', sep: true, onClick: () => p.setSleep(null) })
+  return items
+}
+
+/** Lo que tiene Dezzy y Spotify no, juntado en un menú para no llenar las barras de iconos. */
+export function playerToolsMenu(options: { fullscreen?: boolean } = {}): MenuItem[] {
+  const ui = useUi.getState()
+  const p = usePlayer.getState()
+  const none = !currentTrack(p)
+  const left = p.sleep?.at ? Math.max(1, Math.round((p.sleep.at - Date.now()) / 60_000)) : null
+  const items: MenuItem[] = [
+    { label: 'Mini reproductor', icon: 'picture_in_picture_alt', onClick: () => void openMini() },
+  ]
+  if (options.fullscreen !== false)
+    items.push({ label: 'Pantalla completa', icon: 'open_in_full', disabled: none, onClick: () => ui.setNowPlaying(true) })
+  items.push(
+    { label: 'Visualizador', icon: 'auto_awesome', disabled: none, onClick: () => ui.setVisualizer(true) },
+    {
+      label: p.sleep ? `Temporizador · ${left ? `${left} min` : 'al acabar'}` : 'Temporizador',
+      icon: 'bedtime',
+      sep: true,
+      onClick: () => {},
+      sub: sleepItems,
+    },
+    { label: 'Compartir canción', icon: 'share', disabled: none, onClick: () => ui.openShare('song') },
+  )
+  return items
 }
