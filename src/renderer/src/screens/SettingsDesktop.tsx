@@ -1,7 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { AboutInfo, DesktopPrefs, DesktopState, IntegrationsState, ReleaseNote, ShortcutId } from '@shared/desktop'
 import { Icon } from '../components/Icon'
-import { AppIcon } from '../components/AppIcon'
 import { desktopState, eventToKeys, keysLabel, onDesktopState, setCapturing, setDesktopState } from '../lib/desktopBridge'
 
 // ── Piezas comunes ─────────────────────────────────────────────────────────────
@@ -422,6 +421,174 @@ function UpdateCard({ info }: { info: AboutInfo }) {
   )
 }
 
+/* ── «Acerca de» brutalista: el mismo tablero de bloques que en Android (boceto B) ── */
+
+const URL_GITHUB = 'https://github.com/dezzy-music'
+const URL_INSTAGRAM = 'https://www.instagram.com/dezzy_9n9_/'
+const URL_FACEBOOK = 'https://www.facebook.com/share/18nog3EfkG/'
+const URL_WEBSITE = 'https://dezzy.space'
+const URL_LICENSE = 'https://github.com/dezzy-music/Dezzy/blob/master/LICENSE'
+const CONTRIBUTORS = [{ name: 'dani36652', role: 'Contribuidor', avatar: 'https://github.com/dani36652.png', url: 'https://github.com/dani36652' }]
+
+const link = (url: string) => () => void window.dezzy.openExternal(url)
+
+/** Flecha de trazo recto (como los iconos vectoriales del tablero de Android). */
+function Arrow({ size = 22 }: { size?: number }) {
+  return (
+    <svg className="bx-arrow" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M6 18 18 6M8 6h10v10" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="square" />
+    </svg>
+  )
+}
+
+function Cross() {
+  return (
+    <svg width={44} height={44} viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 2v20M5 8h14" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="square" />
+    </svg>
+  )
+}
+
+/** Cara cuadrada: las iniciales se ven mientras carga la foto o sin conexión. */
+function Face({ initials, avatar, tone }: { initials: string; avatar: string; tone: string }) {
+  return (
+    <span className={`bx-face ${tone}`}>
+      {initials}
+      <img src={avatar} alt="" referrerPolicy="no-referrer" onError={(e) => (e.currentTarget.style.display = 'none')} />
+    </span>
+  )
+}
+
+function AboutBoard({ info }: { info: AboutInfo }) {
+  const [copied, setCopied] = useState(false)
+  const u = info.update
+  const label = `Dezzy ${info.version} (${info.platform})`
+  const copy = () => {
+    void navigator.clipboard.writeText(label).then(() => {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    })
+  }
+  const chip =
+    u.status === 'checking'
+      ? 'BUSCANDO…'
+      : u.status === 'latest'
+        ? 'AL DÍA'
+        : u.status === 'ready' || u.status === 'downloading'
+          ? `NUEVA ${u.version}`
+          : 'BUSCAR'
+  const fresh = u.status === 'ready' || u.status === 'downloading'
+
+  return (
+    <div className="bx-board">
+      <div className="bx-top">
+        <h2>
+          ACERCA DE
+          <small>07 / AJUSTES</small>
+        </h2>
+        <button className="bx bx-paper bx-icon" onClick={copy} title="Copiar versión" aria-label="Copiar versión">
+          <Icon name={copied ? 'check' : 'content_copy'} size={22} />
+        </button>
+      </div>
+
+      <section className="bx bx-primary bx-title">
+        <h1>
+          DEZZY<span>*</span>
+        </h1>
+        <p className="bx-mono">* OBSESSION WAS ALWAYS THE KEY.</p>
+        <span className="bx-sticker bx-mono">GPL-3.0 ✕ GRATIS</span>
+      </section>
+
+      <div className="bx-row">
+        <button className="bx bx-acid bx-s3" onClick={() => void window.dezzy.about.check()} title="Buscar actualizaciones">
+          <span className="bx-label">VERSIÓN</span>
+          <b className="bx-big">{info.version}</b>
+          <span className={`bx-chip${fresh ? ' inv' : ''}`}>
+            <Icon name="sync" size={12} />
+            {chip}
+          </span>
+        </button>
+        <div className="bx bx-ink bx-s3">
+          <span className="bx-label">BUILD</span>
+          <b className="bx-big">{info.platform.toUpperCase()}</b>
+          <span className="bx-chip dark">{import.meta.env.DEV ? 'DEBUG' : 'STABLE'}</span>
+        </div>
+      </div>
+
+      <div className="bx-row">
+        <button className="bx bx-blush bx-s4 bx-person" onClick={link(URL_GITHUB)}>
+          <Face initials="JH" avatar="https://github.com/dezzy-music.png" tone="ink" />
+          <span>
+            <b className="bx-name">Jhonny Hernández</b>
+            <span className="bx-mono">LEAD DEVELOPER</span>
+          </span>
+        </button>
+        <div className="bx bx-sky bx-s2">
+          <span className="bx-label">DESDE</span>
+          <b className="bx-mid">20/30</b>
+          <span className="bx-mono">NY</span>
+        </div>
+      </div>
+
+      {CONTRIBUTORS.map((c, i) => (
+        <button key={c.name} className={`bx ${i % 2 ? 'bx-sky' : 'bx-acid'} bx-person`} onClick={link(c.url)}>
+          <Face initials={c.name.slice(0, 1).toUpperCase()} avatar={c.avatar} tone="ink" />
+          <span className="grow">
+            <b className="bx-name">{c.name}</b>
+            <span className="bx-mono">{c.role.toUpperCase()} · NUEVO</span>
+          </span>
+          <Arrow size={24} />
+        </button>
+      ))}
+
+      <div className="bx-row">
+        {(
+          [
+            ['GH', 'GITHUB', 'bx-paper', URL_GITHUB],
+            ['IG', 'INSTAGRAM', 'bx-ink', URL_INSTAGRAM],
+            ['FB', 'FACEBOOK', 'bx-sky', URL_FACEBOOK],
+          ] as const
+        ).map(([short, name, tone, url]) => (
+          <button key={short} className={`bx ${tone} bx-s2 bx-link`} onClick={link(url)} aria-label={name}>
+            <Arrow size={18} />
+            <span>
+              <b className="bx-big">{short}</b>
+              <span className="bx-mono bx-tiny">{name}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+
+      <button className="bx bx-paper bx-line" onClick={link(URL_WEBSITE)}>
+        <Icon name="code" size={24} />
+        <b className="bx-mid grow">dezzy.space</b>
+        <Arrow />
+      </button>
+
+      <div className="bx-row">
+        <div className="bx bx-ink bx-s4">
+          <b className="bx-mid">JESUS CHRIST</b>
+          <span className="bx-mono bx-acid-text">loves you</span>
+        </div>
+        <div className="bx bx-acid bx-s2 bx-center">
+          <Cross />
+        </div>
+      </div>
+
+      <button className="bx bx-cream bx-line" onClick={link(URL_LICENSE)}>
+        <Icon name="description" size={26} />
+        <span className="grow">
+          <span className="bx-label">LICENCIA</span>
+          <b className="bx-mid">GNU GPL v3.0</b>
+        </span>
+        <span className="bx-chip dark">VER LICENCIA</span>
+      </button>
+
+      <p className="bx-foot bx-mono">HECHO CON OBSESIÓN · DEZZY · NEW YORK · ESTD 2030</p>
+    </div>
+  )
+}
+
 export function AboutPanel() {
   const [info, setInfo] = useState<AboutInfo | null>(null)
   const [open, setOpen] = useState<'notes' | 'licenses' | null>(null)
@@ -454,16 +621,7 @@ export function AboutPanel() {
 
   return (
     <div className="set-col">
-      <h2>Acerca de</h2>
-      <div className="about-head">
-        <AppIcon size={56} corner={0.28} />
-        <div>
-          <b>Dezzy para PC</b>
-          <small>
-            Versión {info.version} · {info.platform}
-          </small>
-        </div>
-      </div>
+      <AboutBoard info={info} />
 
       <UpdateCard info={info} />
       <Toggle title="Buscar actualizaciones al abrir" checked={info.checkOnStart} onChange={(on) => void window.dezzy.about.setCheckOnStart(on).then(setInfo)} />

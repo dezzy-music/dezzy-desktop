@@ -86,6 +86,8 @@ interface PlayerStore {
   removeAt(index: number): void
   move(from: number, to: number): void
   clearQueue(): void
+  /** Cambia lo que viene después de la canción actual (el DJ al reconducir la sesión). */
+  replaceUpcoming(tracks: Track[]): void
   /** Minutos, «al acabar la canción» o null para quitarlo. */
   setSleep(minutes: number | 'end' | null): void
 }
@@ -193,6 +195,9 @@ audio.crossOrigin = 'anonymous'
 let normGain = 1
 /** Fundido entre canciones: 0–1, multiplica el volumen. */
 let fadeGain = 1
+/** Música más baja mientras habla el DJ: 0–1, multiplica el volumen. */
+let duckGain = 1
+let duckTimer: number | null = null
 let graph: { ctx: AudioContext; gain: GainNode; analyser: AnalyserNode } | null = null
 
 function buildGraph(): void {
@@ -220,7 +225,7 @@ function applyOutput(): void {
     return
   }
   const { volume, muted } = usePlayer.getState()
-  const level = Math.min(1, volume * normGain) * fadeGain
+  const level = Math.min(1, volume * normGain) * fadeGain * duckGain
   if (graph) {
     audio.volume = 1
     graph.gain.gain.value = muted ? 0 : level
@@ -228,6 +233,21 @@ function applyOutput(): void {
     audio.volume = level
   }
   audio.muted = muted
+}
+
+/** Baja (o devuelve) la música poco a poco, para que se oiga al DJ. */
+export function duckMusic(on: boolean): void {
+  const target = on ? 0.25 : 1
+  if (duckTimer !== null) window.clearInterval(duckTimer)
+  duckTimer = window.setInterval(() => {
+    duckGain += (target - duckGain) * 0.35
+    if (Math.abs(target - duckGain) < 0.02) {
+      duckGain = target
+      if (duckTimer !== null) window.clearInterval(duckTimer)
+      duckTimer = null
+    }
+    applyOutput()
+  }, 40)
 }
 
 /** Analizador del audio para el visualizador; monta Web Audio si aún no estaba. */
@@ -668,6 +688,14 @@ export const usePlayer = create<PlayerStore>((set, get) => {
       } else {
         set({ queue: [current], index: 0, original: null, radio: false })
       }
+      saveQueue(true)
+      if (!remote) relay?.({ op: 'queue' })
+    },
+
+    replaceUpcoming(tracks) {
+      const { queue, index } = get()
+      if (index < 0 || !queue[index]) return
+      set({ queue: [...queue.slice(0, index + 1), ...tracks], original: null, radio: false })
       saveQueue(true)
       if (!remote) relay?.({ op: 'queue' })
     },

@@ -1,5 +1,6 @@
 import { app, BrowserWindow, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { join } from 'node:path'
+import { execFile } from 'node:child_process'
 import type { AccountProfile } from '@shared/accounts'
 import type { ConnectMessage } from '@shared/connect'
 import { clearAccounts, getAccount, publicState, replaceAccounts, setAccount, type StoredAccount } from './accountStore'
@@ -363,7 +364,38 @@ if (!app.isPackaged && profile && /^[a-z0-9-]{1,20}$/.test(profile)) {
   app.setPath('userData', `${app.getPath('userData')}-${profile}`)
 }
 
-if (!app.requestSingleInstanceLock()) {
+/** El instalador (elevado) lanza «Dezzy.exe --dezzy-firewall=add|remove» para crear o quitar la regla
+ *  del cortafuegos de Dezzy Connect. Dezzy.exe es una app de ventana, y netsh se ejecuta con
+ *  windowsHide: así no aparece ninguna consola (ni de PowerShell ni de cmd) en ningún momento. */
+function firewallMode(): 'add' | 'remove' | null {
+  if (process.platform !== 'win32') return null
+  const arg = process.argv.find((a) => a.startsWith('--dezzy-firewall='))
+  const mode = arg?.slice('--dezzy-firewall='.length)
+  return mode === 'add' || mode === 'remove' ? mode : null
+}
+
+function runFirewallHelper(mode: 'add' | 'remove'): void {
+  const exe = process.execPath
+  const netsh = (args: string[]): Promise<void> =>
+    new Promise((resolve) => {
+      // Comillas a mano (verbatim): netsh espera name="…" y program="…", no el argumento entero entre comillas.
+      execFile('netsh', ['advfirewall', 'firewall', ...args], { windowsHide: true, windowsVerbatimArguments: true, timeout: 15_000 }, () => resolve())
+    })
+  void (async () => {
+    // Quita también los bloqueos que crea Windows si se cerró su aviso.
+    await netsh(['delete', 'rule', 'name=all', `program="${exe}"`])
+    await netsh(['delete', 'rule', 'name="Dezzy Connect"'])
+    if (mode === 'add') {
+      await netsh(['add', 'rule', 'name="Dezzy Connect"', 'dir=in', 'action=allow', `program="${exe}"`, 'enable=yes', 'profile=any'])
+    }
+    app.exit(0)
+  })()
+}
+
+const fwMode = firewallMode()
+if (fwMode) {
+  runFirewallHelper(fwMode)
+} else if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   app.on('second-instance', () => showMainWindow())

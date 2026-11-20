@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { MyPlaylist, PlaylistPrivacy, PlaylistResult } from '@shared/sections'
 import { useAccounts } from '../store/accounts'
@@ -115,7 +116,7 @@ export function PlaylistDialog() {
   const shown = (mine ?? []).filter((p) => !q || p.title.toLowerCase().includes(q))
 
   if (!creating)
-    return (
+    return createPortal(
       <div className="dialog-scrim" role="presentation" onMouseDown={(e) => e.target === e.currentTarget && close()}>
         <div className="dialog pl-dialog pl-pick" role="dialog" aria-modal="true" aria-labelledby="pl-title">
           <header className="pl-head">
@@ -159,9 +160,9 @@ export function PlaylistDialog() {
           </footer>
         </div>
       </div>
-    )
+    , document.body)
 
-  return (
+  return createPortal(
     <div className="dialog-scrim" role="presentation" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <form className="dialog pl-dialog" role="dialog" aria-modal="true" aria-labelledby="pl-title" onSubmit={create}>
         <header className="pl-head">
@@ -229,7 +230,7 @@ export function PlaylistDialog() {
         </footer>
       </form>
     </div>
-  )
+  , document.body)
 }
 
 /** Aviso breve abajo en el centro. */

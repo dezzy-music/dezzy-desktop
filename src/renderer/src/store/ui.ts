@@ -16,9 +16,10 @@ export type Route =
   | 'settings'
   | 'stats'
   | 'timemachine'
+  | 'dj'
 
 /** Playlist o álbum abierto; título y portada se muestran mientras carga. */
-export type SettingsSection = 'link' | 'appearance' | 'player' | 'downloads' | 'shortcuts' | 'integrations' | 'windows' | 'about'
+export type SettingsSection = 'link' | 'appearance' | 'player' | 'downloads' | 'shortcuts' | 'integrations' | 'windows' | 'dj' | 'about'
 
 export interface OpenCollection {
   kind: 'album' | 'playlist'
@@ -118,6 +119,9 @@ interface UiStore {
   openShare(kind: ShareKind, lines?: LyricLine[] | null): void
   closeShare(): void
   toggleLibrary(): void
+  /** Pestaña del panel derecho que se pide abrir (la tarjeta del DJ en Inicio abre «DJ»). */
+  sideTabWanted: 'dj' | null
+  showDjPanel(): void
 }
 
 const here = (s: UiStore): Place => ({ route: s.route, collection: s.collection, artist: s.artist })
@@ -140,6 +144,10 @@ export const useUi = create<UiStore>((set) => ({
   settingsSection: null,
   playlistDialog: null,
   toast: null,
+  sideTabWanted: null,
+  showDjPanel() {
+    set({ sideTabWanted: 'dj', queueOpen: false, nowPanelOpen: true })
+  },
   navigate(route) {
     set({ route, stack: [], nowPlaying: false })
   },

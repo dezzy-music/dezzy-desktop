@@ -6,6 +6,7 @@ import { Card } from '../components/Card'
 import { Icon } from '../components/Icon'
 import { openItem, playItem } from '../lib/open'
 import { isLinked, linkedProfile, useAccounts } from '../store/accounts'
+import { DjHomeCard } from './Dj'
 import { useUi } from '../store/ui'
 
 function greeting(date = new Date()): string {
@@ -162,6 +163,8 @@ export function HomeScreen() {
             </span>
           )}
         </div>
+
+        <DjHomeCard />
 
         {!isLinked(accounts) && (
           <div className="banner">

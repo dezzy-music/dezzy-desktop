@@ -175,6 +175,18 @@ const api: DezzyApi = {
     scrobble: (track, startedAt, duration) => ipcRenderer.send('integrations:scrobble', track, startedAt, duration),
     onChange: (listener) => on('integrations:changed', listener),
   },
+  dj: {
+    get: () => ipcRenderer.invoke('dj:get'),
+    checkGemini: (key) => ipcRenderer.invoke('dj:checkGemini', key),
+    checkVoice: (provider, key) => ipcRenderer.invoke('dj:checkVoice', provider, key),
+    saveGemini: (key) => ipcRenderer.invoke('dj:saveGemini', key),
+    saveVoice: (provider, key, voice, voiceName) => ipcRenderer.invoke('dj:saveVoice', provider, key, voice, voiceName),
+    forgetVoice: () => ipcRenderer.invoke('dj:forgetVoice'),
+    forgetGemini: () => ipcRenderer.invoke('dj:forgetGemini'),
+    write: (prompt, json, maxTokens) => ipcRenderer.invoke('dj:write', prompt, json === true, maxTokens ?? 120),
+    speak: (text, style, trial) => ipcRenderer.invoke('dj:speak', text, style, trial ?? null),
+    preview: (url) => ipcRenderer.invoke('dj:preview', url),
+  },
   about: {
     get: () => ipcRenderer.invoke('about:get'),
     check: () => ipcRenderer.invoke('about:check'),

@@ -6,6 +6,17 @@ import * as desktop from './desktop'
 import * as integrations from './integrations'
 import * as updates from './updates'
 import * as appearance from './appearance'
+import * as dj from './dj'
+import type { DjStyle, DjVoiceTry } from '@shared/dj'
+
+const str = (v: unknown, max: number): string => (typeof v === 'string' ? v.slice(0, max) : '')
+const style = (v: unknown): DjStyle => (v === 'party' || v === 'chill' ? v : 'radio')
+function trial(v: unknown): DjVoiceTry | null {
+  if (!v || typeof v !== 'object') return null
+  const t = v as Partial<DjVoiceTry>
+  if (t.provider !== 'elevenlabs' && t.provider !== 'openai') return null
+  return { provider: t.provider, key: str(t.key, 300), voice: str(t.voice, 60) }
+}
 
 const num = (v: unknown, max: number): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.min(v, max) : 0)
 
@@ -65,6 +76,18 @@ export function registerDesktopIpc(allowed: (event: IpcMainInvokeEvent | IpcMain
     const at = num(startedAt, Date.now() + 60_000)
     if (t && at > Date.now() - 86_400_000) void integrations.scrobble({ track: t, startedAt: at, duration: num(duration, 86_400) })
   })
+
+  // DJ Dezzy: las claves no salen de este proceso.
+  handle('dj:get', () => dj.djState())
+  handle('dj:checkGemini', (key) => dj.checkGemini(str(key, 300)))
+  handle('dj:checkVoice', (provider, key) => dj.checkVoice(provider, str(key, 300)))
+  handle('dj:saveGemini', (key) => dj.saveGemini(str(key, 300)))
+  handle('dj:saveVoice', (provider, key, voice, voiceName) => dj.saveVoice(provider, str(key, 300), str(voice, 200), str(voiceName, 80)))
+  handle('dj:forgetVoice', () => dj.forgetVoice())
+  handle('dj:forgetGemini', () => dj.forgetGemini())
+  handle('dj:write', (prompt, json, maxTokens) => dj.write(str(prompt, 6000), json === true, num(maxTokens, 600)))
+  handle('dj:speak', (text, st, t) => dj.speak(str(text, 1200), style(st), trial(t)))
+  handle('dj:preview', (url) => dj.preview(str(url, 1000)))
 
   // Acerca de
   handle('about:get', () => updates.aboutInfo())

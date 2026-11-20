@@ -17,6 +17,8 @@ import './styles/player.css'
 import './styles/connect.css'
 import './styles/spotify.css'
 import './styles/dezzy.css'
+import './styles/dj.css'
+import './styles/about.css'
 const root = createRoot(document.getElementById('root')!)
 // La ventana del mini reproductor sólo pinta; no carga la app (ni su audio).
 if (location.hash === '#mini') {

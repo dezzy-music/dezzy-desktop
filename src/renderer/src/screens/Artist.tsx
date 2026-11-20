@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { useEffect, useState, type CSSProperties } from 'react'
 import type { ArtistResult, MusicItem, MusicSection } from '@shared/music'
 import { Card } from '../components/Card'
@@ -242,7 +243,7 @@ export function ArtistScreen() {
         </>
       )}
 
-      {bioOpen && ok && (
+      {bioOpen && ok && createPortal(
         <div className="dialog-scrim" role="presentation" onClick={() => setBioOpen(false)}>
           <div className="dialog" role="dialog" aria-label={`Biografía de ${ok.name}`} onClick={(e) => e.stopPropagation()}>
             <h2>{ok.name}</h2>
@@ -254,7 +255,7 @@ export function ArtistScreen() {
             </footer>
           </div>
         </div>
-      )}
+      , document.body)}
     </div>
   )
 }

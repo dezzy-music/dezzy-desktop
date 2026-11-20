@@ -46,6 +46,15 @@ export interface Settings {
   iconBg: string
   iconFg: string
   iconAc: string
+  /** DJ Dezzy (las claves van aparte, cifradas en el proceso principal). */
+  djName: string
+  /** 'auto', 'es' o 'en'. */
+  djLanguage: string
+  djStyle: 'radio' | 'party' | 'chill'
+  /** Cada cuánto habla: al empezar, al empezar cada bloque o cada 2 canciones. */
+  djTalk: 'start' | 'blocks' | 'often'
+  /** Lo que el usuario le contó al DJ que le gusta la primera vez (vacío: aún no se lo ha dicho). */
+  djTaste: string
 }
 
 const KEY = 'dezzy.settings'
@@ -83,6 +92,11 @@ const DEFAULTS: Settings = {
   iconBg: '#7C3AED',
   iconFg: '#0B0B10',
   iconAc: '#34D399',
+  djName: 'Dezzy',
+  djLanguage: 'auto',
+  djStyle: 'radio',
+  djTalk: 'blocks',
+  djTaste: '',
 }
 
 function read(): Settings {

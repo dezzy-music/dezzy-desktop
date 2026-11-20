@@ -6,6 +6,7 @@ import { isLinked, linkedProfile, useAccounts } from '../store/accounts'
 import { useUi, type SettingsSection } from '../store/ui'
 import { AppearancePanel, DownloadsPanel, PlayerPanel } from './SettingsPanels'
 import { AboutPanel, IntegrationsPanel, ShortcutsPanel, WindowsPanel } from './SettingsDesktop'
+import { DjPanel } from './SettingsDj'
 
 type SectionId = SettingsSection
 
@@ -13,6 +14,7 @@ const SECTIONS: { id: SectionId; label: string; icon: string; soon?: boolean; ke
   { id: 'link', label: 'Móvil vinculado', icon: 'phonelink', keys: 'cuenta vincular desvincular código qr sincronizar' },
   { id: 'appearance', label: 'Apariencia', icon: 'palette', keys: 'tema oscuro claro dezzy style fondo cristal paleta color icono letras canvas desenfoque negro' },
   { id: 'player', label: 'Reproductor y audio', icon: 'tune', keys: 'calidad audio salida normalizar volumen fundido crossfade videoclip' },
+  { id: 'dj', label: 'DJ', icon: 'graphic_eq', keys: 'dj dezzy voz gemini cerebro clave elevenlabs openai locutor personalidad estilo' },
   { id: 'downloads', label: 'Descargas', icon: 'download', keys: 'carpeta formato calidad espacio' },
   { id: 'shortcuts', label: 'Atajos', icon: 'keyboard', keys: 'teclado teclas combinaciones' },
   { id: 'integrations', label: 'Integraciones', icon: 'extension', keys: 'discord last.fm scrobble spotify youtube' },
@@ -153,6 +155,11 @@ export function SettingsScreen() {
       {section === 'player' && (
         <div className="settings-main scroll">
           <PlayerPanel />
+        </div>
+      )}
+      {section === 'dj' && (
+        <div className="settings-main scroll">
+          <DjPanel />
         </div>
       )}
       {section === 'downloads' && (

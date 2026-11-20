@@ -26,6 +26,7 @@ export function TitleBar({ title = 'Dezzy' }: { title?: string }) {
 
 /** Accesos de la barra superior (lo que antes iba en la barra lateral). */
 const QUICK: { route: Route; label: string; icon: string }[] = [
+  { route: 'dj', label: 'DJ Dezzy', icon: 'graphic_eq' },
   { route: 'map', label: 'Mapa musical', icon: 'public' },
   { route: 'rankings', label: 'Rankings', icon: 'leaderboard' },
   ...(SOCIAL_ENABLED ? [{ route: 'social' as Route, label: 'Social', icon: 'group' }] : []),

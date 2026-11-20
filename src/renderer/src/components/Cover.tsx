@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { BANNER_PRESETS, type BannerPreset } from "@shared/sections";
 import { Icon } from "./Icon";
@@ -360,7 +361,7 @@ export function CoverSheet({
       ? "image/jpeg,image/png,image/webp"
       : "video/mp4,video/webm,video/quicktime";
 
-  return (
+  return createPortal(
     <div
       className="dialog-scrim"
       role="presentation"
@@ -501,6 +502,7 @@ export function CoverSheet({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

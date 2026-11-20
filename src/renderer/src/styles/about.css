@@ -1,0 +1,91 @@
+/* ── «Acerca de» brutalista: tablero de bloques, igual que en Android (boceto B) ──
+   Rejilla de 6 columnas, bordes de 3px, sombras duras desplazadas y esquinas rectas. */
+
+.bx-board {
+  --bx-ink: #0d0d0d;
+  --bx-acid: #e4ff3a;
+  --bx-sky: #9fd3ff;
+  --bx-blush: #e9c9cd;
+  --bx-cream: #f3efe6;
+  --bx-edge: var(--on-surface, #fff);
+  --bx-gap: 14px;
+  display: flex; flex-direction: column; gap: var(--bx-gap);
+  max-width: 760px; padding: 4px 4px 8px 0; margin-bottom: 18px;
+}
+.bx-mono { font: 700 11px ui-monospace, Consolas, monospace; letter-spacing: 0.08em; }
+.bx-tiny { font-size: 9px; }
+
+.bx-top { display: flex; align-items: center; gap: var(--bx-gap); }
+.bx-top h2 { flex: 1; display: flex; flex-direction: column; font: 700 15px ui-monospace, Consolas, monospace; letter-spacing: 0.08em; margin: 0; }
+.bx-top h2 small { font-weight: 400; font-size: 11px; opacity: 0.6; }
+
+/* Bloque: relleno plano, borde de 3px y sombra dura de 4px; al pulsar «baja» sobre su sombra. */
+.bx {
+  position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
+  padding: 16px; border: 3px solid var(--bx-edge); border-radius: 0;
+  box-shadow: 4px 4px 0 var(--bx-edge); color: var(--bx-ink); font: inherit; text-align: left;
+  transition: transform 70ms, box-shadow 70ms;
+}
+button.bx { cursor: pointer; }
+button.bx:hover { transform: translate(-1px, -1px); box-shadow: 5px 5px 0 var(--bx-edge); }
+button.bx:active { transform: translate(4px, 4px); box-shadow: 0 0 0 var(--bx-edge); }
+button.bx:focus-visible { outline: 3px solid var(--primary); outline-offset: 4px; }
+.bx-icon { padding: 10px; align-items: center; justify-content: center; }
+
+.bx-primary { background: var(--primary); color: var(--on-primary, #fff); }
+.bx-acid { background: var(--bx-acid); }
+.bx-sky { background: var(--bx-sky); }
+.bx-blush { background: var(--bx-blush); }
+.bx-cream { background: var(--bx-cream); }
+.bx-ink { background: var(--bx-ink); color: #fff; }
+.bx-paper { background: var(--surface, #121212); color: var(--bx-edge); }
+.bx-acid-text { color: var(--bx-acid); font-weight: 400; font-size: 12px; }
+
+.bx-row { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--bx-gap); }
+.bx-s2 { grid-column: span 2; }
+.bx-s3 { grid-column: span 3; }
+.bx-s4 { grid-column: span 4; }
+
+.bx-label { font: 700 10px ui-monospace, Consolas, monospace; letter-spacing: 0.08em; margin-bottom: 2px; }
+.bx-big { font: 900 30px/1.05 var(--font-display); letter-spacing: -0.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.bx-mid { font: 900 22px/1.1 var(--font-display); }
+.bx-name { font: 900 18px/1.15 var(--font-display); display: block; margin-bottom: 4px; }
+
+/* Título */
+.bx-title { padding: 22px 22px 54px; overflow: visible; margin-bottom: 26px; }
+.bx-title h1 { font: 900 76px/0.92 var(--font-display); letter-spacing: -3px; margin: 0; }
+.bx-title h1 span { color: var(--bx-acid); font-size: 56px; vertical-align: top; }
+.bx-title p { margin: 10px 0 0; }
+.bx-sticker {
+  position: absolute; right: -8px; bottom: -22px; transform: rotate(-6deg);
+  background: var(--bx-acid); color: var(--bx-ink); border: 3px solid var(--bx-ink); padding: 5px 12px; font-size: 11px;
+}
+
+.bx-chip {
+  display: inline-flex; align-items: center; gap: 5px; margin-top: 8px; padding: 4px 8px;
+  border: 2px solid var(--bx-ink); background: var(--bx-acid); color: var(--bx-ink);
+  font: 700 10px ui-monospace, Consolas, monospace; letter-spacing: 0.08em; white-space: nowrap;
+}
+.bx-chip.inv { background: var(--bx-ink); color: var(--bx-acid); }
+.bx-chip.dark { background: var(--bx-ink); color: #fff; border-color: #fff; }
+.bx-cream .bx-chip.dark { color: var(--bx-cream); border-color: var(--bx-ink); margin-top: 0; }
+
+.bx-person { flex-direction: row; align-items: center; gap: 14px; }
+.bx-person .grow, .bx-line .grow { flex: 1; min-width: 0; }
+.bx-face {
+  position: relative; flex: none; width: 52px; height: 52px; display: grid; place-items: center;
+  border: 3px solid var(--bx-ink); font: 900 18px var(--font-display); overflow: hidden;
+}
+.bx-face.ink { background: var(--bx-ink); color: var(--bx-blush); }
+.bx-face img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+
+.bx-link { min-height: 104px; justify-content: space-between; padding: 12px; }
+.bx-link > span { display: flex; flex-direction: column; }
+.bx-line { flex-direction: row; align-items: center; gap: 14px; }
+.bx-center { align-items: center; justify-content: center; }
+
+.bx-foot { margin: 4px 0 0; font-weight: 400; font-size: 10px; opacity: 0.55; }
+
+@media (prefers-reduced-motion: reduce) {
+  .bx { transition: none; }
+}

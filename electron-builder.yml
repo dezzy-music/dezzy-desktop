@@ -22,4 +22,6 @@ nsis:
   createStartMenuShortcut: true
   shortcutName: Dezzy
   uninstallDisplayName: Dezzy
+  # Regla del cortafuegos para Dezzy Connect (ver build/installer.nsh).
+  include: build/installer.nsh
 npmRebuild: false

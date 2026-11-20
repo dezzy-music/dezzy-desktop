@@ -755,7 +755,11 @@ body {
 }
 .side-tabs [role='tab'].on {
   background: var(--on-surface);
-  color: var(--surface);
+  /* --surface es transparente en el tema Dezzy: el texto de la pestaña activa desaparecía. */
+  color: #000;
+}
+[data-theme='light'] .side-tabs [role='tab'].on {
+  color: #fff;
 }
 .side-close {
   width: 32px;

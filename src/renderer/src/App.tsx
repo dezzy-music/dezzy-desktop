@@ -17,6 +17,7 @@ import { SettingsScreen } from './screens/Settings'
 import { WelcomeScreen } from './screens/Welcome'
 import { StatsScreen } from './screens/Stats'
 import { TimeMachineScreen } from './screens/TimeMachine'
+import { DjScreen } from './screens/Dj'
 import { PlaylistDialog, Toast } from './components/PlaylistDialog'
 import { useAccounts } from './store/accounts'
 import { useUi } from './store/ui'
@@ -76,6 +77,7 @@ export function App() {
           {route === 'downloads' && <DownloadsScreen />}
           {route === 'stats' && <StatsScreen />}
           {route === 'timemachine' && <TimeMachineScreen />}
+          {route === 'dj' && <DjScreen />}
         </main>
         {(queueOpen || nowPanelOpen) && <SidePanel />}
       </div>

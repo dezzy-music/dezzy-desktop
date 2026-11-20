@@ -8,18 +8,22 @@ import { Icon } from './Icon'
 import { Lyrics } from './NowPlaying'
 import { NowPanel } from './NowPanel'
 import { QueuePanel } from './QueuePanel'
+import { DjSidePanel } from '../screens/Dj'
 
-type Tab = 'now' | 'lyrics' | 'queue'
+type Tab = 'now' | 'lyrics' | 'queue' | 'dj'
+type Pinned = Exclude<Tab, 'queue'>
 const TAB_KEY = 'dezzy.sideTab'
 const TABS: { id: Tab; label: string }[] = [
   { id: 'now', label: 'Reproduciendo' },
   { id: 'lyrics', label: 'Letra' },
   { id: 'queue', label: 'Cola' },
+  { id: 'dj', label: 'DJ' },
 ]
 
-function readTab(): 'now' | 'lyrics' {
+function readTab(): Pinned {
   try {
-    return localStorage.getItem(TAB_KEY) === 'lyrics' ? 'lyrics' : 'now'
+    const t = localStorage.getItem(TAB_KEY)
+    return t === 'lyrics' || t === 'dj' ? t : 'now'
   } catch {
     return 'now'
   }
@@ -30,8 +34,14 @@ const noLines = () => {}
 /** Panel derecho con pestañas: Reproduciendo (Canvas y artista), Letra y Cola. */
 export function SidePanel() {
   const queueOpen = useUi((s) => s.queueOpen)
-  const [tab, setTab] = useState<'now' | 'lyrics'>(readTab)
+  const [tab, setTab] = useState<Pinned>(readTab)
   const current: Tab = queueOpen ? 'queue' : tab
+  const wanted = useUi((s) => s.sideTabWanted)
+  useEffect(() => {
+    if (!wanted) return
+    setTab(wanted)
+    useUi.setState({ sideTabWanted: null })
+  }, [wanted])
 
   const pick = (id: Tab) => {
     const ui = useUi.getState()
@@ -73,6 +83,7 @@ export function SidePanel() {
 
   if (current === 'queue') return <QueuePanel tabs={tabs} />
   if (current === 'lyrics') return <LyricsPanel tabs={tabs} />
+  if (current === 'dj') return <DjSidePanel tabs={tabs} />
   return <NowPanel tabs={tabs} />
 }
 

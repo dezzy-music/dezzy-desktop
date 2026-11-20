@@ -1,5 +1,6 @@
 import type { CastApi } from './cast'
 import type { ConnectApi } from './connect'
+import type { DjKeyCheck, DjProvider, DjState, DjStyle, DjVoiceTry } from './dj'
 import type { AboutInfo, BackgroundResult, DesktopCommand, DesktopIcons, DesktopPrefs, DesktopState, IntegrationsState, NowPlayingInfo, ReleaseNote } from './desktop'
 import type { ArtistResult, AudioQuality, CollectionResult, HomeResult, LibraryResult, LyricsResult, MusicItem, SearchResult, StreamInfo, Track } from './music'
 import type {
@@ -228,6 +229,21 @@ export interface DezzyApi {
     lbDisconnect(): Promise<IntegrationsState>
     scrobble(track: Track, startedAt: number, duration: number): void
     onChange(listener: (state: IntegrationsState) => void): () => void
+  }
+  /** DJ Dezzy. Las claves sólo se mandan para guardarlas o comprobarlas; nunca vuelven. */
+  dj: {
+    get(): Promise<DjState>
+    checkGemini(key: string): Promise<DjKeyCheck>
+    checkVoice(provider: DjProvider, key: string): Promise<DjKeyCheck>
+    saveGemini(key: string): Promise<DjState>
+    saveVoice(provider: DjProvider, key: string, voice: string, voiceName: string): Promise<DjState>
+    forgetVoice(): Promise<DjState>
+    forgetGemini(): Promise<DjState>
+    /** Texto de Gemini con la clave guardada; null sin clave o si falla. */
+    write(prompt: string, json?: boolean, maxTokens?: number): Promise<string | null>
+    /** MP3 con la voz guardada (o la de prueba); null = usar la voz del sistema. */
+    speak(text: string, style: DjStyle, trial?: DjVoiceTry | null): Promise<Uint8Array | null>
+    preview(url: string): Promise<Uint8Array | null>
   }
   about: {
     get(): Promise<AboutInfo>
