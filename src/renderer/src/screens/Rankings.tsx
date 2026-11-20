@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import type { Track } from '@shared/music'
 import { GLOBAL, countryName, type ChartEntry, type PlayCount, type SongStatsResult } from '@shared/sections'
-import { CountryChip, Movement, defaultCountry, useChart } from '../components/Charts'
+import { CountryChip, defaultCountry, useChart } from '../components/Charts'
 import { Icon } from '../components/Icon'
-import { TopBar } from '../components/Layout'
-import { Flag, StateBox, Tabs, Thumb, timeAgo } from '../components/Section'
+import { Flag, StateBox, Thumb, timeAgo } from '../components/Section'
 import { formatTime, usePlayer } from '../store/player'
 import { useUi } from '../store/ui'
+import { Change } from './Map'
 
 type Tab = 'global' | 'country' | 'trending' | 'mine'
 
@@ -26,7 +26,9 @@ function sameSong(a: Track, b: Track): boolean {
 
 export function RankingsScreen() {
   const playTracks = usePlayer((s) => s.playTracks)
+  const toggleShuffle = usePlayer((s) => s.toggleShuffle)
   const showOnMap = useUi((s) => s.showOnMap)
+  const openPlaylistDialog = useUi((s) => s.openPlaylistDialog)
   const [tab, setTab] = useState<Tab>('global')
   const [country, setCountry] = useState(defaultCountry)
   const [filter, setFilter] = useState('')
@@ -52,115 +54,158 @@ export function RankingsScreen() {
     return q ? list.filter((e) => `${e.track.title} ${e.track.artists}`.toLowerCase().includes(q)) : list
   }, [chart, tab, filter])
 
-  const tracks = entries.map((e) => e.track)
-  const top = chart?.ok ? chart.entries[0]?.track : null
-  const current = selected ?? entries[0]?.track ?? null
+  const tracks = tab === 'mine' ? mine.map((p) => p.track) : entries.map((e) => e.track)
+  const place = code === GLOBAL ? 'mundial' : countryName(code)
+  const title = tab === 'mine' ? 'Tus canciones' : tab === 'trending' ? `Tendencias ${code === GLOBAL ? '' : countryName(code)}`.trim() : `Top ${place}`
+  const label = `Rankings · ${title}`
+  const meta =
+    tab === 'mine'
+      ? [`${mine.length} canciones`, 'lo que más escuchas en este ordenador']
+      : chart?.ok
+        ? [`${tab === 'trending' ? entries.length : chart.entries.length} canciones`, `actualizado ${timeAgo(chart.updatedAt)}`, 'se actualiza cada día']
+        : ['Cargando…']
 
   return (
-    <>
-      <TopBar />
-      <div className="scroll">
-        <div className="sec-head">
-          <h1>Rankings</h1>
-          {tab !== 'global' && tab !== 'mine' && <CountryChip value={country} onChange={setCountry} includeGlobal={false} />}
-          <label className="field" style={{ width: 280 }}>
-            <Icon name="search" size={20} />
-            <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Buscar en el ranking" aria-label="Buscar en el ranking" />
-          </label>
+    <div className="coll-scroll scroll rk-a" style={{ '--tint': '#c7404c' } as CSSProperties}>
+      <div className="coll-hero">
+        <header className="collection-head">
+          <span className="collection-cover rk-a-cover">
+            <b>{tab === 'mine' ? 'Tú' : tab === 'trending' ? 'Sube' : 'Top 50'}</b>
+            <small>
+              {code !== GLOBAL && tab !== 'mine' && <Flag code={code} />} {tab === 'mine' ? 'Tus escuchas' : code === GLOBAL ? 'Mundial' : countryName(code)}
+            </small>
+          </span>
+          <div className="collection-info">
+            <span className="tag">{tab === 'mine' ? 'Tu ranking' : 'Ranking público'}</span>
+            <h1>{title}</h1>
+            <small>{meta.join(' • ')}</small>
+          </div>
+        </header>
+      </div>
+
+      <div className="coll-body">
+        <div className="coll-actions rk-actions">
+          <button className="coll-play" disabled={!tracks.length} aria-label="Reproducir" title="Reproducir" onClick={() => playTracks(tracks, 0, label)}>
+            <Icon name="play_arrow" filled size={32} />
+          </button>
+          <button
+            className="coll-act"
+            disabled={!tracks.length}
+            aria-label="Reproducir en aleatorio"
+            title="Aleatorio"
+            onClick={() => {
+              playTracks(tracks, Math.floor(Math.random() * tracks.length), label)
+              toggleShuffle()
+            }}
+          >
+            <Icon name="shuffle" size={30} />
+          </button>
+          <button className="coll-act" disabled={!tracks.length} aria-label="Guardar como playlist" title="Guardar como playlist" onClick={() => openPlaylistDialog(tracks, `${title} · ${tracks.length} canciones`, title)}>
+            <Icon name="playlist_add" size={30} />
+          </button>
+          {code !== GLOBAL && tab !== 'mine' && (
+            <button className="coll-act" aria-label="Ver en el mapa" title="Ver en el mapa" onClick={() => showOnMap(code)}>
+              <Icon name="public" size={28} />
+            </button>
+          )}
+          {(tab === 'country' || tab === 'trending') && <CountryChip value={country} onChange={setCountry} includeGlobal={tab === 'trending'} />}
+          <span className="grow" />
+          <div className="rk-tabs" role="radiogroup" aria-label="Qué ranking ver">
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                role="radio"
+                aria-checked={tab === t.id}
+                className={`chip${tab === t.id ? ' on' : ''}`}
+                onClick={() => {
+                  setTab(t.id)
+                  setSelected(null)
+                }}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+          {tab !== 'mine' && (
+            <label className="rk-search" title="Buscar en el ranking">
+              <Icon name="search" size={20} />
+              <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Buscar" aria-label="Buscar en el ranking" />
+            </label>
+          )}
         </div>
 
-        <Tabs tabs={TABS} value={tab} onChange={(t) => { setTab(t); setSelected(null) }} label="Rankings" />
-
         {tab === 'mine' ? (
-          <MySongs mine={mine} chart={chart?.ok ? chart.entries : []} code={code} onPlay={(i) => playTracks(mine.map((p) => p.track), i)} />
+          <MySongs mine={mine} chart={chart?.ok ? chart.entries : []} code={code} onPlay={(i) => playTracks(tracks, i, label)} />
         ) : chart === null ? (
           <div className="loading-line" aria-label="Cargando" />
         ) : !chart.ok ? (
           <StateBox icon="cloud_off" title="No he podido cargar el ranking" action={<button className="btn tonal" onClick={reload}>Reintentar</button>}>
             {chart.message}
           </StateBox>
+        ) : entries.length === 0 ? (
+          <StateBox icon="search_off" title="Nada coincide" />
         ) : (
-          <div className="rk-layout">
-            <div style={{ minWidth: 0 }}>
-              <div className="rk-cover">
-                <Thumb src={top?.thumbnail} icon="leaderboard" />
-                <div>
-                  <span className="tag">
-                    {tab === 'trending' ? 'Tendencias' : code === GLOBAL ? 'Top mundial' : 'Top por país'} · actualizado {timeAgo(chart.updatedAt)}
-                  </span>
-                  <h5>
-                    {tab === 'trending' ? 'Lo que más sube' : 'Top'} {code === GLOBAL ? 'mundial' : countryName(code)}
-                  </h5>
-                  <span className="muted">{chart.entries.length} canciones · se actualiza cada día</span>
-                  <div className="row">
-                    <button className="btn filled" onClick={() => playTracks(tracks, 0)} disabled={!tracks.length}>
-                      <Icon name="play_arrow" filled /> Reproducir
-                    </button>
-                    {code !== GLOBAL && (
-                      <button className="btn tonal" onClick={() => showOnMap(code)}>
-                        <Icon name="public" /> Ver en el mapa
-                      </button>
-                    )}
-                    <button className="iconbtn" onClick={reload} aria-label="Actualizar">
-                      <Icon name="refresh" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {entries.length === 0 ? (
-                <StateBox icon="search_off" title="Nada coincide" />
-              ) : (
-                <table className="rktable">
-                  <thead>
-                    <tr>
-                      <th style={{ textAlign: 'right' }}>#</th>
-                      <th />
-                      <th>Canción</th>
-                      <th>Puesto anterior</th>
-                      <th>Duración</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {entries.map((e, i) => (
-                      <tr
-                        key={`${e.rank}-${e.track.videoId}`}
-                        className={current && sameSong(current, e.track) ? 'hl' : undefined}
-                        onClick={() => setSelected(e.track)}
-                        onDoubleClick={() => playTracks(tracks, i)}
-                        tabIndex={0}
-                        onKeyDown={(k) => k.key === 'Enter' && playTracks(tracks, i)}
-                        aria-label={`Puesto ${e.rank}: ${e.track.title}, ${e.track.artists}. Intro para reproducir`}
-                      >
-                        <td className="pos">{e.rank}</td>
-                        <td className="mv"><Movement entry={e} /></td>
-                        <td>
-                          <div className="ti">
-                            <Thumb src={e.track.thumbnail} />
-                            <span style={{ minWidth: 0 }}>
-                              <b>{e.track.title}</b>
-                              <small>{e.track.artists}</small>
-                            </span>
-                          </div>
-                        </td>
-                        <td className="num">{e.previous ?? '—'}</td>
-                        <td className="num">{e.track.duration ? formatTime(e.track.duration) : ''}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
+          <div className="rk-table" role="table" aria-label={title}>
+            <div className="rk-row rk-head" role="row">
+              <span>#</span>
+              <span />
+              <span>Título</span>
+              <span>Puesto anterior</span>
+              <span>
+                <Icon name="schedule" size={18} />
+              </span>
             </div>
-            {current && <SongPanel track={current} onPlay={() => playTracks([current], 0)} onMap={showOnMap} />}
+            {entries.map((e, i) => {
+              const open = selected !== null && sameSong(selected, e.track)
+              return (
+                <div key={`${e.rank}-${e.track.videoId ?? e.track.title}`} className={open ? 'rk-open' : undefined}>
+                  <div
+                    className={`rk-row${open ? ' sel' : ''}`}
+                    role="row"
+                    tabIndex={0}
+                    aria-expanded={open}
+                    onClick={() => setSelected(open ? null : e.track)}
+                    onDoubleClick={() => playTracks(tracks, i, label)}
+                    onKeyDown={(k) => k.key === 'Enter' && playTracks(tracks, i, label)}
+                    aria-label={`Puesto ${e.rank}: ${e.track.title}, ${e.track.artists}. Clic para ver sus datos, doble clic o Intro para reproducir`}
+                  >
+                    <span className="rk-n">
+                      <em>{e.rank}</em>
+                      <button
+                        className="rk-n-play"
+                        aria-label={`Reproducir ${e.track.title}`}
+                        onClick={(ev) => {
+                          ev.stopPropagation()
+                          playTracks(tracks, i, label)
+                        }}
+                      >
+                        <Icon name="play_arrow" filled size={20} />
+                      </button>
+                    </span>
+                    <Change rank={e.rank} previous={e.previous} />
+                    <span className="dl-title">
+                      <Thumb src={e.track.thumbnail} />
+                      <span>
+                        <b>{e.track.title}</b>
+                        <small>{e.track.artists}</small>
+                      </span>
+                    </span>
+                    <span className="rk-num">{e.previous ?? '—'}</span>
+                    <span className="rk-num">{e.track.duration ? formatTime(e.track.duration) : ''}</span>
+                  </div>
+                  {open && <SongStrip track={e.track} onMap={showOnMap} />}
+                </div>
+              )
+            })}
           </div>
         )}
       </div>
-    </>
+    </div>
   )
 }
 
-/** Panel lateral: estadísticas reales de la canción en los tops (como `SongChartStats` del móvil). */
-function SongPanel({ track, onPlay, onMap }: { track: Track; onPlay(): void; onMap(code: string): void }) {
+/** Franja bajo la fila elegida: estadísticas reales de la canción en los tops (como `SongChartStats` del móvil). */
+function SongStrip({ track, onMap }: { track: Track; onMap(code: string): void }) {
   const [stats, setStats] = useState<SongStatsResult | null>(null)
   useEffect(() => {
     let cancelled = false
@@ -177,18 +222,12 @@ function SongPanel({ track, onPlay, onMap }: { track: Track; onPlay(): void; onM
   const total = ok ? ok.countries.reduce((n, c) => n + c.totalStreams, 0) : 0
   const now = ok?.today?.positions.slice().sort((a, b) => a[1] - b[1]).slice(0, 6) ?? []
   const best = ok ? Math.min(...ok.countries.map((c) => c.peak).filter((p) => p > 0)) : 0
-  const firstCountry = now[0]?.[0] ?? ok?.countries[0]?.code ?? null
 
   return (
-    <aside className="surface rk-side" aria-label="Estadísticas de la canción">
-      <Thumb src={track.thumbnail} className="rk-art" />
-      <div>
-        <b style={{ fontSize: 18, fontWeight: 500 }}>{track.title}</b>
-        <div className="muted">{track.artists}</div>
-      </div>
+    <div className="rk-strip" aria-label="Estadísticas de la canción">
       {stats === null && <div className="loading-line" aria-label="Cargando estadísticas" />}
       {stats && stats.kind !== 'ok' && (
-        <p className="muted" style={{ fontSize: 13 }}>
+        <p className="muted">
           {stats.kind === 'never-charted'
             ? 'Esta canción todavía no ha entrado en ningún top.'
             : stats.kind === 'not-found'
@@ -200,53 +239,40 @@ function SongPanel({ track, onPlay, onMap }: { track: Track; onPlay(): void; onM
       )}
       {ok && (
         <>
-          <div className="rk-stats">
-            <div>
-              <small>Reproducciones</small>
-              <span className="big">{nf.format(total)}</span>
-            </div>
-            <div>
-              <small>Países en el top</small>
-              <span className="big">{ok.countries.length}</span>
-            </div>
-            {Number.isFinite(best) && best > 0 && (
-              <div>
-                <small>Mejor puesto</small>
-                <span className="big">#{best}</span>
-              </div>
-            )}
-            {ok.label && (
-              <div>
-                <small>Sello</small>
-                <span style={{ fontSize: 13 }}>{ok.label}</span>
-              </div>
-            )}
+          <div className="rk-stat">
+            <small>Reproducciones</small>
+            <b>{nf.format(total)}</b>
           </div>
+          {Number.isFinite(best) && best > 0 && (
+            <div className="rk-stat">
+              <small>Mejor puesto</small>
+              <b>#{best}</b>
+            </div>
+          )}
+          <div className="rk-stat">
+            <small>En el top de</small>
+            <b>
+              {ok.countries.length} {ok.countries.length === 1 ? 'país' : 'países'}
+            </b>
+          </div>
+          {ok.label && (
+            <div className="rk-stat">
+              <small>Sello</small>
+              <b className="rk-label">{ok.label}</b>
+            </div>
+          )}
           {now.length > 0 && (
-            <>
-              <h6>Dónde está en el top ahora</h6>
-              <div className="rk-where">
-                {now.map(([code, pos]) => (
-                  <div key={code}>
-                    <Flag code={code} /> {countryName(code)} <b>#{pos}</b>
-                  </div>
-                ))}
-              </div>
-            </>
+            <div className="rk-strip-where">
+              {now.map(([c, pos]) => (
+                <button key={c} className="chip" onClick={() => c !== GLOBAL && onMap(c)} title={c === GLOBAL ? undefined : `Ver ${countryName(c)} en el mapa`}>
+                  <Flag code={c} /> {countryName(c)} <b>#{pos}</b>
+                </button>
+              ))}
+            </div>
           )}
         </>
       )}
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <button className="btn filled" onClick={onPlay}>
-          <Icon name="play_arrow" filled /> Escuchar
-        </button>
-        {firstCountry && firstCountry !== GLOBAL && (
-          <button className="btn tonal" onClick={() => onMap(firstCountry)}>
-            <Icon name="public" /> Ver en el mapa
-          </button>
-        )}
-      </div>
-    </aside>
+    </div>
   )
 }
 
@@ -259,36 +285,32 @@ function MySongs({ mine, chart, code, onPlay }: { mine: PlayCount[]; chart: Char
       </StateBox>
     )
   return (
-    <table className="rktable">
-      <thead>
-        <tr>
-          <th style={{ textAlign: 'right' }}>#</th>
-          <th>Canción</th>
-          <th>Escuchas</th>
-          <th>En el top {code === GLOBAL ? 'mundial' : countryName(code)}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {mine.map((p, i) => {
-          const inChart = chart.find((e) => sameSong(e.track, p.track))
-          return (
-            <tr key={p.track.videoId ?? i} onClick={() => onPlay(i)} tabIndex={0} onKeyDown={(k) => k.key === 'Enter' && onPlay(i)}>
-              <td className="pos">{i + 1}</td>
-              <td>
-                <div className="ti">
-                  <Thumb src={p.track.thumbnail} />
-                  <span style={{ minWidth: 0 }}>
-                    <b>{p.track.title}</b>
-                    <small>{p.track.artists}</small>
-                  </span>
-                </div>
-              </td>
-              <td className="num">{p.plays}</td>
-              <td className="num">{inChart ? `#${inChart.rank}` : '—'}</td>
-            </tr>
-          )
-        })}
-      </tbody>
-    </table>
+    <div className="rk-table rk-mine" role="table" aria-label="Tus canciones">
+      <div className="rk-row rk-head" role="row">
+        <span>#</span>
+        <span>Título</span>
+        <span>Escuchas</span>
+        <span>En el top {code === GLOBAL ? 'mundial' : countryName(code)}</span>
+      </div>
+      {mine.map((p, i) => {
+        const inChart = chart.find((e) => sameSong(e.track, p.track))
+        return (
+          <div key={p.track.videoId ?? i} className="rk-row" role="row" tabIndex={0} onClick={() => onPlay(i)} onKeyDown={(k) => k.key === 'Enter' && onPlay(i)}>
+            <span className="rk-n">
+              <em>{i + 1}</em>
+            </span>
+            <span className="dl-title">
+              <Thumb src={p.track.thumbnail} />
+              <span>
+                <b>{p.track.title}</b>
+                <small>{p.track.artists}</small>
+              </span>
+            </span>
+            <span className="rk-num">{p.plays}</span>
+            <span className="rk-num">{inChart ? `#${inChart.rank}` : '—'}</span>
+          </div>
+        )
+      })}
+    </div>
   )
 }

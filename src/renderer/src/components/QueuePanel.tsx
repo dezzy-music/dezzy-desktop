@@ -1,4 +1,4 @@
-import { useState, type DragEvent } from 'react'
+import { useState, type DragEvent, type ReactNode } from 'react'
 import type { Track } from '@shared/music'
 import { openArtistByName } from '../lib/open'
 import { currentTrack, formatTime, isManual, usePlayer } from '../store/player'
@@ -8,7 +8,7 @@ import { Icon } from './Icon'
 import { useMenu } from './Menu'
 
 /** Panel lateral de la cola: lo que suena, «Siguiente en la cola» y el resto. */
-export function QueuePanel() {
+export function QueuePanel({ tabs }: { tabs?: ReactNode } = {}) {
   const queue = usePlayer((s) => s.queue)
   const index = usePlayer((s) => s.index)
   const source = usePlayer((s) => s.source)
@@ -90,6 +90,7 @@ export function QueuePanel() {
 
   return (
     <aside className="panel queue-panel" aria-label="Cola">
+      {tabs}
       <header className="queue-head">
         <h2>Cola</h2>
         <span className="grow" />

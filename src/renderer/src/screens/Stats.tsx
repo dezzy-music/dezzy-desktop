@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { DayListen, StatsPeriod, StatsResult } from '@shared/sections'
 import { Icon } from '../components/Icon'
-import { TopBar } from '../components/Layout'
+import { hiRes } from '../lib/art'
 import { StateBox, Thumb } from '../components/Section'
 import { formatTime, usePlayer } from '../store/player'
 import { useUi } from '../store/ui'
@@ -46,7 +46,6 @@ function dayLabel(daysAgo: number): string {
 }
 
 export function StatsScreen() {
-  const back = useUi((s) => s.back)
   const openArtist = useUi((s) => s.openArtist)
   const openPage = useUi((s) => s.openPage)
   const playTracks = usePlayer((s) => s.playTracks)
@@ -76,8 +75,13 @@ export function StatsScreen() {
   const label = PERIODS.find((p) => p[0] === period)?.[2] ?? ''
   const time = hours(stats?.seconds ?? 0)
   const change = stats && stats.prevSeconds ? Math.round(((stats.seconds - stats.prevSeconds) / stats.prevSeconds) * 100) : null
+  const diff = stats && stats.prevSeconds !== null ? stats.seconds - stats.prevSeconds : null
   const maxDay = Math.max(1, ...(stats?.weekdays ?? [0]))
   const topDay = stats ? stats.weekdays.indexOf(Math.max(...stats.weekdays)) : -1
+  const perDay = stats ? stats.seconds / periodDays(period, stats.since) : 0
+  const best = stats ? Math.max(stats.streak, longestStreak(stats.heat)) : 0
+  const star = stats?.topArtists[0] ?? null
+  const share = star && stats?.seconds ? Math.round((star.seconds / stats.seconds) * 100) : 0
 
   // Columnas por semana (lunes arriba); se rellena el principio para que cada día caiga en su fila.
   const cells = useMemo(() => {
@@ -90,154 +94,213 @@ export function StatsScreen() {
   const empty = stats !== null && stats.since === null
 
   return (
-    <>
-      <TopBar>
-        <button className="icon-btn" onClick={back} aria-label="Volver">
-          <Icon name="arrow_back" />
-        </button>
-      </TopBar>
-      <div className="scroll">
-        <div className="hello hello-row">
-          <div>
-            <h1>Estadísticas</h1>
-            <p className="hint">En este ordenador, {label}</p>
-          </div>
-          <span className="grow" />
-          <div className="st-periods" role="radiogroup" aria-label="Periodo">
-            {PERIODS.map(([id, name]) => (
-              <button key={id} role="radio" aria-checked={period === id} className={`chip${period === id ? ' on' : ''}`} onClick={() => setPeriod(id)}>
-                {name}
-              </button>
-            ))}
-          </div>
+    <div className="scroll st-b">
+      <header className="st-head">
+        <h1>Estadísticas</h1>
+        <div className="st-periods" role="radiogroup" aria-label="Periodo">
+          {PERIODS.map(([id, name]) => (
+            <button key={id} role="radio" aria-checked={period === id} className={`chip${period === id ? ' on' : ''}`} onClick={() => setPeriod(id)}>
+              {name}
+            </button>
+          ))}
         </div>
+        <span className="grow" />
+        <button className="lib-tool" onClick={() => openPage('timemachine')}>
+          <Icon name="history_toggle_off" size={20} /> Máquina del tiempo
+        </button>
+      </header>
+      <p className="st-sub">En este ordenador, {label}</p>
 
-        {stats === null && <div className="loading-line" aria-label="Cargando" />}
+      {stats === null && <div className="loading-line" aria-label="Cargando" />}
 
-        {empty && (
-          <StateBox icon="insights" title="Aún no hay escuchas">
-            Escucha música un rato y aquí verás tu tiempo, tus artistas y tu racha.
-          </StateBox>
-        )}
+      {empty && (
+        <StateBox icon="insights" title="Aún no hay escuchas">
+          Escucha música un rato y aquí verás tu tiempo, tus artistas y tu racha.
+        </StateBox>
+      )}
 
-        {stats && !empty && (
-          <>
-            <div className="st-grid">
-              <section className="st-card" aria-label="Tiempo escuchado">
-                <div className="st-lab">Tiempo escuchado</div>
-                <div className="st-num">
-                  {time.big} {time.small && <small>{time.small}</small>}
-                </div>
-                <small className={change === null ? 'muted' : change >= 0 ? 'up' : 'down'}>
-                  {change === null
-                    ? `${stats.plays.toLocaleString('es')} escuchas`
-                    : `${change >= 0 ? '+' : ''}${change} % que ${PREV[period]}`}
-                </small>
-                <div className="st-bars" role="img" aria-label={`Más escuchas los ${DAY_NAMES[topDay] ?? ''}`}>
-                  {stats.weekdays.map((s, i) => (
-                    <span key={i} className={i === topDay && s > 0 ? 'on' : undefined} style={{ height: `${Math.max(4, (s / maxDay) * 100)}%` }} title={`${DAY_NAMES[i]}: ${short(s)}`}>
-                      <em>{DAYS[i]}</em>
-                    </span>
-                  ))}
-                </div>
-              </section>
+      {stats && !empty && (
+        <div className="st-bento">
+          <section className="st-tile st-kpi" aria-label="Tiempo escuchado">
+            <h2>Tiempo</h2>
+            <b>
+              {time.big}
+              {time.small && <small> {time.small}</small>}
+            </b>
+            <span>{perDay > 0 ? `${short(perDay)} al día` : 'Nada todavía'}</span>
+          </section>
+          <section className="st-tile st-kpi" aria-label="Escuchas">
+            <h2>Escuchas</h2>
+            <b>{stats.plays.toLocaleString('es')}</b>
+            <span>{stats.topTracks.length ? `Tu nº 1: ${stats.topTracks[0]!.track.title}` : label}</span>
+          </section>
+          <section className="st-tile st-kpi" aria-label="Racha">
+            <h2>Racha</h2>
+            <b>
+              {stats.streak} {stats.streak === 1 ? 'día' : 'días'}
+              {stats.streak > 0 && <Icon name="local_fire_department" filled size={28} className="st-fire" />}
+            </b>
+            <span>{best > stats.streak ? `Récord: ${best} días` : stats.streak > 1 ? '¡Es tu récord!' : 'Escucha mañana para seguir'}</span>
+          </section>
+          <section className="st-tile st-kpi" aria-label={period === 'all' ? 'Desde' : 'Frente al periodo anterior'}>
+            {period === 'all' || change === null ? (
+              <>
+                <h2>{period === 'all' ? 'Desde' : 'Frente al anterior'}</h2>
+                <b className="st-since">{period === 'all' && stats.since ? new Date(stats.since).toLocaleDateString('es', { month: 'short', year: 'numeric' }) : '—'}</b>
+                <span>{period === 'all' ? 'Tu primera escucha aquí' : `Nada en ${PREV[period]}`}</span>
+              </>
+            ) : (
+              <>
+                <h2>Frente a {PREV[period]}</h2>
+                <b className={change >= 0 ? 'up' : 'down'}>
+                  {change >= 0 ? '+' : ''}
+                  {change} %
+                </b>
+                <span>{diff !== null && `${diff >= 0 ? '+' : '−'}${short(Math.abs(diff))}`}</span>
+              </>
+            )}
+          </section>
 
-              <section className="st-card" aria-label="Top artistas">
-                <div className="st-lab">Top artistas</div>
-                <div className="st-top">
-                  {stats.topArtists.map((a, i) => (
-                    <button key={a.name} onClick={() => openArtist({ id: null, name: a.name })} title={`Abrir ${a.name}`}>
-                      <span className="n">{i + 1}</span>
-                      <Thumb src={a.thumbnail} icon="person" round className="st-thumb" />
-                      <b>{a.name}</b>
-                      <small>{short(a.seconds)}</small>
-                    </button>
-                  ))}
-                  {!stats.topArtists.length && <small className="muted">Nada en este periodo</small>}
-                </div>
-              </section>
-
-              <section className="st-card" aria-label="Top canciones">
-                <div className="st-lab">Top canciones</div>
-                <div className="st-top">
-                  {stats.topTracks.map((t, i) => (
-                    <button key={t.track.videoId ?? i} onClick={() => playTracks(stats.topTracks.map((x) => x.track), i)} title={`Reproducir ${t.track.title}`}>
-                      <span className="n">{i + 1}</span>
-                      <Thumb src={t.track.thumbnail} className="st-thumb sq" />
-                      <b>{t.track.title}</b>
-                      <small>{t.plays}</small>
-                    </button>
-                  ))}
-                  {!stats.topTracks.length && <small className="muted">Nada en este periodo</small>}
-                </div>
-              </section>
-            </div>
-
-            <section className="st-card st-year" aria-label="Tu año escuchando">
-              <div className="st-yearhead">
-                <div className="st-lab grow">Tu año escuchando</div>
-                {stats.streak > 0 && (
-                  <span className="st-streak">
-                    <Icon name="local_fire_department" filled size={18} />
-                    Racha de {stats.streak} {stats.streak === 1 ? 'día' : 'días'}
-                  </span>
-                )}
-                <button className="btn text" onClick={() => openPage('timemachine')}>
-                  <Icon name="history_toggle_off" /> Máquina del tiempo
-                </button>
+          <section className="st-tile st-star" aria-label="Tu artista nº 1">
+            {star?.thumbnail && <img src={hiRes(star.thumbnail, 544)} alt="" referrerPolicy="no-referrer" />}
+            <div className="st-star-shade" />
+            {star ? (
+              <button className="st-star-main" onClick={() => openArtist({ id: null, name: star.name })} title={`Abrir ${star.name}`}>
+                <h2>Tu artista nº 1</h2>
+                <b>{star.name}</b>
+                <span>
+                  {short(star.seconds)} · {star.plays} {star.plays === 1 ? 'escucha' : 'escuchas'}
+                  {share > 0 && ` · ${share} % de tu tiempo`}
+                </span>
+              </button>
+            ) : (
+              <div className="st-star-main">
+                <h2>Tu artista nº 1</h2>
+                <span>Nada en este periodo</span>
               </div>
-              <div className="st-heat" role="grid" aria-label="Mapa de calor: un cuadro por día">
-                {cells.map((s, i) => {
-                  if (s === null) return <i key={i} className="pad" aria-hidden="true" />
-                  const daysAgo = cells.length - 1 - i
-                  return (
-                    <button
-                      key={i}
-                      className={`l${level(s)}${day === daysAgo ? ' sel' : ''}`}
-                      title={`${dayLabel(daysAgo)}: ${s ? short(s) : 'nada'}`}
-                      aria-label={`${dayLabel(daysAgo)}, ${s ? short(s) : 'sin escuchas'}`}
-                      onClick={() => setDay(daysAgo === day ? null : daysAgo)}
-                    />
-                  )
-                })}
+            )}
+            {stats.topArtists.length > 1 && (
+              <div className="st-star-rest">
+                {stats.topArtists.slice(1, 5).map((a, i) => (
+                  <button key={a.name} onClick={() => openArtist({ id: null, name: a.name })} title={`${i + 2}. ${a.name} · ${short(a.seconds)}`}>
+                    <Thumb src={a.thumbnail} icon="person" round />
+                    <small>{a.name}</small>
+                  </button>
+                ))}
               </div>
+            )}
+          </section>
+
+          <section className="st-tile st-heatbox" aria-label="Cada día del último año">
+            <div className="st-tile-head">
+              <h2>Cada día del último año</h2>
+              <span className="grow" />
               <div className="st-legend" aria-hidden="true">
                 Menos <i className="l0" /> <i className="l1" /> <i className="l2" /> <i className="l3" /> Más
               </div>
+            </div>
+            <div className="st-heat" role="grid" aria-label="Mapa de calor: un cuadro por día">
+              {cells.map((s, i) => {
+                if (s === null) return <i key={i} className="pad" aria-hidden="true" />
+                const daysAgo = cells.length - 1 - i
+                return (
+                  <button
+                    key={i}
+                    className={`l${level(s)}${day === daysAgo ? ' sel' : ''}`}
+                    title={`${dayLabel(daysAgo)}: ${s ? short(s) : 'nada'}`}
+                    aria-label={`${dayLabel(daysAgo)}, ${s ? short(s) : 'sin escuchas'}`}
+                    onClick={() => setDay(daysAgo === day ? null : daysAgo)}
+                  />
+                )
+              })}
+            </div>
+          </section>
 
-              {day !== null && (
-                <div className="st-day">
-                  <div className="st-yearhead">
-                    <b className="grow">{dayLabel(day)}</b>
-                    {dayList && dayList.length > 0 && (
-                      <button className="btn tonal" onClick={() => playTracks(dayList.map((d) => d.track), 0)}>
-                        <Icon name="play_arrow" filled /> Reproducir
-                      </button>
-                    )}
-                    <button className="icon-btn" aria-label="Cerrar el día" onClick={() => setDay(null)}>
-                      <Icon name="close" />
-                    </button>
-                  </div>
-                  {dayList === null && <div className="loading-line" aria-label="Cargando" />}
-                  {dayList?.length === 0 && <small className="muted">Ese día no sonó nada.</small>}
-                  {dayList?.map((d, i) => (
-                    <button key={`${d.at}-${i}`} className="st-dayrow" onClick={() => playTracks(dayList.map((x) => x.track), i)}>
-                      <Thumb src={d.track.thumbnail} className="st-thumb sq" />
-                      <span className="t">
-                        <b>{d.track.title}</b>
-                        <small>{d.track.artists}</small>
-                      </span>
-                      <small className="muted">
-                        {new Date(d.at).toLocaleTimeString('es', { hour: 'numeric', minute: '2-digit' })} · {formatTime(d.seconds)}
-                      </small>
-                    </button>
-                  ))}
-                </div>
-              )}
+          {day !== null && (
+            <section className="st-tile st-day" aria-label={dayLabel(day)}>
+              <div className="st-tile-head">
+                <b className="grow">{dayLabel(day)}</b>
+                {dayList && dayList.length > 0 && (
+                  <button className="btn tonal" onClick={() => playTracks(dayList.map((d) => d.track), 0)}>
+                    <Icon name="play_arrow" filled /> Reproducir
+                  </button>
+                )}
+                <button className="icon-btn" aria-label="Cerrar el día" onClick={() => setDay(null)}>
+                  <Icon name="close" />
+                </button>
+              </div>
+              {dayList === null && <div className="loading-line" aria-label="Cargando" />}
+              {dayList?.length === 0 && <small className="muted">Ese día no sonó nada.</small>}
+              <div className="st-daylist">
+                {dayList?.map((d, i) => (
+                  <button key={`${d.at}-${i}`} className="st-dayrow" onClick={() => playTracks(dayList.map((x) => x.track), i)}>
+                    <Thumb src={d.track.thumbnail} className="st-thumb sq" />
+                    <span className="t">
+                      <b>{d.track.title}</b>
+                      <small>{d.track.artists}</small>
+                    </span>
+                    <small className="muted">
+                      {new Date(d.at).toLocaleTimeString('es', { hour: 'numeric', minute: '2-digit' })} · {formatTime(d.seconds)}
+                    </small>
+                  </button>
+                ))}
+              </div>
             </section>
-          </>
-        )}
-      </div>
-    </>
+          )}
+
+          <section className="st-tile st-week" aria-label="Por día de la semana">
+            <h2>Por día de la semana</h2>
+            <div className="st-wk" role="img" aria-label={`Más escuchas los ${DAY_NAMES[topDay] ?? ''}`}>
+              {stats.weekdays.map((s, i) => (
+                <span key={i} title={`${DAY_NAMES[i]}: ${short(s)}`}>
+                  <i className={i === topDay && s > 0 ? 'on' : undefined} style={{ height: `${Math.max(4, (s / maxDay) * 100)}%` }} />
+                  <em>{DAYS[i]}</em>
+                </span>
+              ))}
+            </div>
+          </section>
+
+          <section className="st-tile st-songs" aria-label="Top canciones">
+            <h2>Top canciones</h2>
+            {stats.topTracks.slice(0, 5).map((t, i) => (
+              <button key={t.track.videoId ?? i} className="st-song" onClick={() => playTracks(stats.topTracks.map((x) => x.track), i)} title={`Reproducir ${t.track.title}`}>
+                <span className="n">{i + 1}</span>
+                <Thumb src={t.track.thumbnail} />
+                <span className="t">
+                  <b>{t.track.title}</b>
+                  <small>{t.track.artists}</small>
+                </span>
+                <small className="muted">
+                  {t.plays} {t.plays === 1 ? 'vez' : 'veces'}
+                </small>
+              </button>
+            ))}
+            {!stats.topTracks.length && <small className="muted">Nada en este periodo</small>}
+          </section>
+        </div>
+      )}
+    </div>
   )
+}
+
+/** Días del periodo, para la media diaria (en «Siempre», desde la primera escucha). */
+function periodDays(period: StatsPeriod, since: number | null): number {
+  if (period === 'week') return 7
+  if (period === 'month') return 30
+  if (period === 'year') {
+    const now = new Date()
+    return Math.max(1, Math.ceil((now.getTime() - new Date(now.getFullYear(), 0, 1).getTime()) / 86_400_000))
+  }
+  return since ? Math.max(1, Math.ceil((Date.now() - since) / 86_400_000)) : 1
+}
+
+/** La racha más larga del último año. */
+function longestStreak(heat: number[]): number {
+  let best = 0
+  let run = 0
+  for (const s of heat) {
+    run = s > 0 ? run + 1 : 0
+    if (run > best) best = run
+  }
+  return best
 }

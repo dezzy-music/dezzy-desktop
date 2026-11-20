@@ -2,8 +2,7 @@ import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import type { Track } from '@shared/music'
 import type { DownloadItem, DownloadsState } from '@shared/sections'
 import { Icon } from '../components/Icon'
-import { TopBar } from '../components/Layout'
-import { StateBox, formatBytes, timeAgo } from '../components/Section'
+import { StateBox, Thumb, formatBytes, timeAgo } from '../components/Section'
 import { usePlayer } from '../store/player'
 import { useUi } from '../store/ui'
 
@@ -21,6 +20,7 @@ const STATE: Record<DownloadItem['state'], { icon: string; label: string; cls: s
 
 export function DownloadsScreen() {
   const playTracks = usePlayer((s) => s.playTracks)
+  const toggleShuffle = usePlayer((s) => s.toggleShuffle)
   const openSettings = useUi((s) => s.openSettings)
   const [state, setState] = useState<DownloadsState | null>(null)
   const [filter, setFilter] = useState<Filter>('all')
@@ -42,87 +42,119 @@ export function DownloadsScreen() {
   const free = state?.freeBytes ?? null
   // La barra mide contra el límite; sin límite, contra lo usado más lo libre del disco.
   const scale = limit || (free !== null ? (state?.totalBytes ?? 0) + free : 0)
-  const folderName = state?.folder.split(/[\\/]/).slice(-2).join('\\') ?? ''
+  const formats = (state?.byFormat ?? []).map((f) => f.format).join(' y ')
+  const meta = [
+    `${done.length} ${done.length === 1 ? 'canción' : 'canciones'}`,
+    `${formatBytes(state?.totalBytes ?? 0)}${limit > 0 ? ` de ${formatBytes(limit)}` : ''}`,
+    formats || null,
+    free !== null ? `${formatBytes(free)} libres` : null,
+  ].filter(Boolean)
 
   return (
-    <>
-      <TopBar />
-      <div className="scroll">
-        <div className="sec-head dl-top">
-          <h1>Descargas</h1>
-          <button className="chip" disabled title="Llegará con el resolver lossless de Dezzy" aria-disabled="true">
-            <Icon name="high_quality" /> Lossless · pronto
-          </button>
-          <button className="chip" title={state?.folder} onClick={() => void window.dezzy.downloads.openFolder()}>
-            <Icon name="folder_open" /> {folderName}
-          </button>
-          <button className="btn tonal" disabled={!paused && !active.length} onClick={() => void window.dezzy.downloads.setPaused(!paused).then(setState)}>
-            <Icon name={paused ? 'play_arrow' : 'pause'} /> {paused ? 'Reanudar' : 'Pausar todo'}
-          </button>
-          <button className="iconbtn" aria-label="Ajustes de descargas" title="Ajustes de descargas" onClick={() => openSettings('downloads')}>
-            <Icon name="settings" />
-          </button>
-        </div>
+    <div className="coll-scroll scroll dl-a" style={{ '--tint': '#1f8a5b' } as CSSProperties}>
+      <div className="coll-hero">
+        <header className="collection-head">
+          <span className="collection-cover dl-cover">
+            <Icon name="download_for_offline" filled size={110} />
+          </span>
+          <div className="collection-info">
+            <span className="tag">Playlist local</span>
+            <h1>Descargas</h1>
+            <small>{meta.join(' • ')}</small>
+            {scale > 0 && (state?.byFormat.length ?? 0) > 0 && (
+              <div className="dl-store" aria-hidden="true" title={state?.folder}>
+                {(state?.byFormat ?? []).map((f, i) => (
+                  <i key={f.format} style={{ width: `${Math.max(0.5, (f.bytes / scale) * 100)}%`, background: FORMAT_COLORS[i % FORMAT_COLORS.length] }} />
+                ))}
+              </div>
+            )}
+          </div>
+        </header>
+      </div>
 
-        <div className="store">
-          <div className="store-head">
-            <b>
-              {formatBytes(state?.totalBytes ?? 0)}
-              {limit > 0 && ` de ${formatBytes(limit)}`}
-            </b>
-            {free !== null && <small>{formatBytes(free)} libres en el disco</small>}
-          </div>
-          <div className="store-bar" aria-hidden="true">
-            {(state?.byFormat ?? []).map((f, i) => (
-              <i key={f.format} style={{ width: scale ? `${Math.max(0.5, (f.bytes / scale) * 100)}%` : 0, background: FORMAT_COLORS[i % FORMAT_COLORS.length] }} />
-            ))}
-          </div>
-          <div className="store-legend">
-            {(state?.byFormat ?? []).map((f, i) => (
-              <span key={f.format} style={{ '--c': FORMAT_COLORS[i % FORMAT_COLORS.length] } as CSSProperties}>
-                {f.format} · {f.count} · {formatBytes(f.bytes)}
-              </span>
-            ))}
-            {!state?.byFormat.length && <span style={{ '--c': 'var(--surface-highest)' } as CSSProperties}>Nada descargado todavía</span>}
-          </div>
-        </div>
-
-        <div className="dl-filters" role="radiogroup" aria-label="Filtrar descargas">
-          {(
-            [
-              ['all', 'Todas', items.length],
-              ['active', 'Descargando', active.length],
-              ['done', 'Listas', done.length],
-              ['error', 'Con error', failed.length],
-            ] as [Filter, string, number][]
-          ).map(([id, label, n]) => (
-            <button key={id} role="radio" aria-checked={filter === id} className={`chip${filter === id ? ' on' : ''}`} onClick={() => setFilter(id)}>
-              {label}
-              {id !== 'all' && ` · ${n}`}
-            </button>
-          ))}
+      <div className="coll-body">
+        <div className="coll-actions dl-actions">
+          <button className="coll-play" disabled={!done.length} aria-label="Reproducir las descargas" title="Reproducir" onClick={() => playTracks(doneTracks, 0, 'Descargas')}>
+            <Icon name="play_arrow" filled size={32} />
+          </button>
+          <button
+            className="coll-act"
+            disabled={!done.length}
+            aria-label="Reproducir en aleatorio"
+            title="Aleatorio"
+            onClick={() => {
+              playTracks(doneTracks, Math.floor(Math.random() * doneTracks.length), 'Descargas')
+              toggleShuffle()
+            }}
+          >
+            <Icon name="shuffle" size={30} />
+          </button>
+          <button
+            className={`coll-act${paused ? ' on' : ''}`}
+            disabled={!paused && !active.length}
+            aria-label={paused ? 'Reanudar las descargas' : 'Pausar las descargas'}
+            title={paused ? 'Reanudar' : 'Pausar todo'}
+            onClick={() => void window.dezzy.downloads.setPaused(!paused).then(setState)}
+          >
+            <Icon name={paused ? 'play_circle' : 'pause_circle'} size={30} />
+          </button>
+          <button className="coll-act" aria-label="Abrir la carpeta" title={state?.folder ?? 'Abrir la carpeta'} onClick={() => void window.dezzy.downloads.openFolder()}>
+            <Icon name="folder_open" size={28} />
+          </button>
+          <button className="coll-act" aria-label="Ajustes de descargas" title="Ajustes de descargas" onClick={() => openSettings('downloads')}>
+            <Icon name="tune" size={28} />
+          </button>
+          <button className="chip dl-lossless" disabled title="Llegará con el resolver lossless de Dezzy" aria-disabled="true">
+            <Icon name="high_quality" size={18} /> Lossless · pronto
+          </button>
           <span className="grow" />
           {failed.length > 0 && (
             <button className="btn text" onClick={() => void window.dezzy.downloads.retryFailed().then(setState)}>
               <Icon name="refresh" /> Reintentar las {failed.length}
             </button>
           )}
-          {done.length > 0 && (filter === 'all' || filter === 'done') && (
-            <button className="btn filled" onClick={() => playTracks(doneTracks, 0)}>
-              <Icon name="play_arrow" filled /> Reproducir listas
-            </button>
-          )}
+          <div className="dl-chips" role="radiogroup" aria-label="Filtrar descargas">
+            {(
+              [
+                ['all', 'Todo', items.length],
+                ['active', 'En curso', active.length],
+                ['done', 'Listas', done.length],
+                ['error', 'Error', failed.length],
+              ] as [Filter, string, number][]
+            )
+              .filter(([id, , n]) => id === 'all' || id === 'done' || n > 0)
+              .map(([id, label, n]) => (
+                <button key={id} role="radio" aria-checked={filter === id} className={`chip${filter === id ? ' on' : ''}`} onClick={() => setFilter(id)}>
+                  {label}
+                  {id !== 'all' && ` · ${n}`}
+                </button>
+              ))}
+          </div>
         </div>
         {paused && active.length > 0 && <p className="hint">Descargas en pausa: {active.length} esperando.</p>}
 
         {state === null && <div className="loading-line" aria-label="Cargando" />}
 
+        {state && shown.length > 0 && (
+          <div className="dl-table" role="table" aria-label="Descargas">
+            <div className="dl-row dl-head" role="row">
+              <span>#</span>
+              <span>Título</span>
+              <span>Estado</span>
+              <span>Formato</span>
+              <span className="dl-when">
+                <Icon name="schedule" size={18} />
+              </span>
+              <span />
+            </div>
+            {shown.map((d, i) => (
+              <Row key={d.videoId} n={i + 1} item={d} onPlay={d.state === 'done' ? () => playTracks(doneTracks, doneTracks.indexOf(d.track), 'Descargas') : undefined} />
+            ))}
+          </div>
+        )}
         {state &&
-          (shown.length ? (
-            shown.map((d) => (
-              <Row key={d.videoId} item={d} onPlay={d.state === 'done' ? () => playTracks(doneTracks, doneTracks.indexOf(d.track)) : undefined} />
-            ))
-          ) : filter === 'all' ? (
+          !shown.length &&
+          (filter === 'all' ? (
             <StateBox icon="download" title="Aún no has descargado nada">
               Abre una playlist o un álbum y pulsa «Descargar», o usa «Descargar» en el menú de cualquier canción.
             </StateBox>
@@ -130,51 +162,67 @@ export function DownloadsScreen() {
             <StateBox icon="task_alt" title="Nada por aquí" />
           ))}
       </div>
-    </>
+    </div>
   )
 }
 
-function Row({ item, onPlay }: { item: DownloadItem; onPlay?: () => void }) {
+function Row({ n, item, onPlay }: { n: number; item: DownloadItem; onPlay?: () => void }) {
   const st = STATE[item.state]
   const busy = item.state === 'resolving' || item.state === 'saving'
   const pct = Math.round(item.progress * 100)
   return (
-    <div className="dl">
-      <button className="thumb" onClick={onPlay} disabled={!onPlay} aria-label={onPlay ? `Reproducir ${item.track.title}` : undefined} style={{ width: 44, height: 44 }}>
-        {item.track.thumbnail ? <img src={item.track.thumbnail} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <Icon name="music_note" />}
-      </button>
-      <div className="t">
-        <b>{item.track.title}</b>
-        <small>
-          {item.track.artists}
-          {item.state === 'done' && item.bytes > 0 && ` · ${formatBytes(item.bytes)}`}
-          {item.state === 'done' && item.finishedAt && ` · ${timeAgo(item.finishedAt)}`}
-          {item.state === 'error' && item.error && ` · ${item.error}`}
-        </small>
-      </div>
-      {item.format && <span className="q-hi">{item.format}</span>}
-      {item.state === 'saving' && (
-        <span className="prog" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Progreso">
-          <i style={{ width: `${pct}%` }} />
-        </span>
-      )}
-      <span className={`badge ${st.cls}`}>
-        <Icon name={st.icon} /> {item.state === 'saving' ? `${st.label} ${pct} %` : st.label}
+    <div className={`dl-row${onPlay ? ' playable' : ''}`} role="row" onDoubleClick={onPlay}>
+      <span className="dl-n">
+        <em>{n}</em>
+        {onPlay && (
+          <button className="dl-n-play" onClick={onPlay} aria-label={`Reproducir ${item.track.title}`} title="Reproducir">
+            <Icon name="play_arrow" filled size={20} />
+          </button>
+        )}
       </span>
-      {item.state === 'error' && (
-        <button className="btn text" onClick={() => void window.dezzy.downloads.add([item.track])}>
-          <Icon name="refresh" /> Reintentar
+      <span className="dl-title">
+        <Thumb src={item.track.thumbnail} />
+        <span>
+          <b>{item.track.title}</b>
+          <small>{item.track.artists}</small>
+        </span>
+      </span>
+      <span className={`dl-state ${st.cls}`}>
+        {item.state === 'saving' || item.state === 'resolving' ? (
+          <>
+            <span className="dl-prog" role="progressbar" aria-valuenow={item.state === 'saving' ? pct : undefined} aria-valuemin={0} aria-valuemax={100} aria-label="Progreso">
+              <i className={item.state === 'resolving' ? 'wait' : undefined} style={item.state === 'saving' ? { width: `${pct}%` } : undefined} />
+            </span>
+            <small>{item.state === 'saving' ? `${st.label} · ${pct} %` : `${st.label}…`}</small>
+          </>
+        ) : (
+          <>
+            <Icon name={st.icon} filled={item.state === 'done'} size={18} />
+            <span>{item.state === 'error' && item.error ? item.error : st.label}</span>
+          </>
+        )}
+      </span>
+      <span className="dl-format">
+        {item.format ?? '—'}
+        {item.state === 'done' && item.bytes > 0 && <small>{formatBytes(item.bytes)}</small>}
+      </span>
+      <span className="dl-when">{item.state === 'done' && item.finishedAt ? timeAgo(item.finishedAt) : ''}</span>
+      <span className="dl-acts">
+        {item.state === 'error' && (
+          <button className="icon-btn" onClick={() => void window.dezzy.downloads.add([item.track])} aria-label={`Reintentar ${item.track.title}`} title="Reintentar">
+            <Icon name="refresh" />
+          </button>
+        )}
+        <button
+          className="icon-btn"
+          disabled={busy}
+          onClick={() => void window.dezzy.downloads.remove(item.videoId)}
+          aria-label={item.state === 'done' ? `Borrar ${item.track.title} de este ordenador` : `Quitar ${item.track.title} de la cola`}
+          title={item.state === 'done' ? 'Borrar del ordenador' : 'Quitar de la cola'}
+        >
+          <Icon name="delete" />
         </button>
-      )}
-      <button
-        className="iconbtn"
-        disabled={busy}
-        onClick={() => void window.dezzy.downloads.remove(item.videoId)}
-        aria-label={item.state === 'done' ? `Borrar ${item.track.title} de este ordenador` : `Quitar ${item.track.title} de la cola`}
-        title={item.state === 'done' ? 'Borrar del ordenador' : 'Quitar de la cola'}
-      >
-        <Icon name="delete" />
-      </button>
+      </span>
     </div>
   )
 }

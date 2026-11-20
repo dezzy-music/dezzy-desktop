@@ -1,9 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { Track } from '@shared/music'
 import { ROOM_THEMES, type PublicRoom, type RoomSettings, type RoomSuggestion, type RoomTheme, type TogetherState } from '@shared/sections'
 import { Avatar } from '../components/Brand'
 import { Icon } from '../components/Icon'
-import { TopBar } from '../components/Layout'
 import { StateBox, Thumb } from '../components/Section'
 import { linkedProfile, useAccounts } from '../store/accounts'
 import { currentTrack, formatTime, usePlayer } from '../store/player'
@@ -31,38 +30,43 @@ function saveName(name: string): void {
 
 export function TogetherScreen() {
   const state = useTogether((s) => s.state)
+  if (state.status === 'in-room') return <Room s={state} />
   return (
-    <>
-      <TopBar />
-      {state.status === 'in-room' ? (
-        <Room s={state} />
-      ) : (
-        <div className="scroll">
-          <div className="sec-head">
-            <h1>Escuchar juntos</h1>
+    <div className="coll-scroll scroll jt-a" style={{ '--tint': '#c7404c' } as CSSProperties}>
+      <div className="coll-hero">
+        <header className="collection-head">
+          <span className="collection-cover jt-cover lobby">
+            <Icon name="groups" filled size={110} />
+          </span>
+          <div className="collection-info">
+            <span className="tag">Escuchar juntos</span>
+            <h1 className="long">Escuchar juntos</h1>
+            <small>La misma canción, al mismo segundo • tú apruebas quién entra • sin cuentas</small>
           </div>
-          {state.status === 'idle' && <Lobby error={state.error} />}
-          {state.status === 'connecting' && (
-            <StateBox icon="sync" title="Conectando con la sala…">
-              <span className="spinner" />
-            </StateBox>
-          )}
-          {state.status === 'waiting' && (
-            <StateBox
-              icon="hourglass_top"
-              title="Esperando a que el anfitrión te acepte"
-              action={
-                <button className="btn tonal" onClick={() => void window.dezzy.together.leave()}>
-                  Cancelar
-                </button>
-              }
-            >
-              Sala <b className="code" style={{ fontSize: 16 }}>{state.code}</b>
-            </StateBox>
-          )}
-        </div>
-      )}
-    </>
+        </header>
+      </div>
+      <div className="coll-body">
+        {state.status === 'idle' && <Lobby error={state.error} />}
+        {state.status === 'connecting' && (
+          <StateBox icon="sync" title="Conectando con la sala…">
+            <span className="spinner" />
+          </StateBox>
+        )}
+        {state.status === 'waiting' && (
+          <StateBox
+            icon="hourglass_top"
+            title="Esperando a que el anfitrión te acepte"
+            action={
+              <button className="btn tonal" onClick={() => void window.dezzy.together.leave()}>
+                Cancelar
+              </button>
+            }
+          >
+            Sala <b className="code" style={{ fontSize: 16 }}>{state.code}</b>
+          </StateBox>
+        )}
+      </div>
+    </div>
   )
 }
 
@@ -257,7 +261,10 @@ function Room({ s }: { s: InRoom }) {
   const { room, isHost, me } = s
   const position = usePlayer((p) => p.position)
   const current = usePlayer((p) => p.queue[p.index]?.videoId ?? null)
+  const localPlaying = usePlayer((p) => p.status === 'playing')
   const playTracks = usePlayer((p) => p.playTracks)
+  const toggle = usePlayer((p) => p.toggle)
+  const [panel, setPanel] = useState<'invite' | 'settings' | null>(null)
   const host = room.users.find((u) => u.id === room.hostId)
   const track = room.track
   const synced = !!track && current === track.id
@@ -267,161 +274,198 @@ function Room({ s }: { s: InRoom }) {
   const duration = track ? track.duration / 1000 : 0
   const canAdd = isHost || room.settings.allowGuestsToAddTracks || room.settings.djModeEnabled
   const canControl = isHost || room.settings.allowGuestsToControlPlayback
+  const faces = room.users.slice(0, 4)
+  const playing = synced ? localPlaying : room.playing
 
   return (
-    <div className="room">
-      <div className="stagecol">
-        <div className="roomhead">
-          <h1>Escuchar juntos</h1>
-          <span className={`badge ${isHost ? 'new' : ''}`}>
-            <Icon name={isHost ? 'star' : 'person'} /> {isHost ? 'Anfitrión' : 'Invitado'}
+    <div className="coll-scroll scroll jt-a" style={{ '--tint': '#c7404c' } as CSSProperties}>
+      <div className="coll-hero">
+        <header className="collection-head">
+          <span className={`collection-cover jt-cover n${faces.length}`} aria-hidden="true">
+            {faces.map((u) => (
+              <Avatar key={u.id} src={null} name={u.name} size={96} />
+            ))}
           </span>
-          <span className="badge">
-            <Icon name="group" /> {room.users.length}
-          </span>
-          {room.settings.isPublic && (
-            <span className="badge">
-              <Icon name="public" /> Pública
+          <div className="collection-info">
+            <span className="tag">
+              {room.settings.isPublic ? 'Sala pública' : 'Sala privada'} · Escuchar juntos
+              {room.settings.djModeEnabled && ' · Modo DJ'}
             </span>
-          )}
-          {room.settings.djModeEnabled && (
-            <span className="badge">
-              <Icon name="album" /> Modo DJ
-            </span>
-          )}
-        </div>
-
-        <RoomCode code={room.code} />
-
-        {track ? (
-          <div className="nowroom">
-            <Thumb src={track.thumbnail} />
-            <div style={{ minWidth: 0 }}>
-              {synced ? (
-                <span className="sync">
-                  <Icon name="sync" size={16} /> Sincronizado con la sala
-                </span>
-              ) : (
-                <button className="btn tonal" onClick={() => window.dezzy.together.requestSync()}>
-                  <Icon name="sync" /> Sincronizar
-                </button>
-              )}
-              <h5>{track.title}</h5>
-              <div className="muted">
-                {track.artist} · la puso {track.suggestedBy ?? host?.name ?? 'el anfitrión'}
-              </div>
-              <div className="bar" aria-hidden="true">
-                <i style={{ width: `${duration ? Math.min(100, (pos / duration) * 100) : 0}%` }} />
-              </div>
-              <div className="times">
-                <span>{formatTime(pos)}</span>
-                <span>{room.playing ? 'Sonando' : 'En pausa'}</span>
-                <span>{formatTime(duration)}</span>
-              </div>
-            </div>
+            <h1 className={(host?.name ?? '').length > 7 ? 'long' : undefined}>Sala de {host?.name ?? 'Dezzy'}</h1>
+            <small className="jt-meta">
+              <span>Anfitrión: {host?.id === me ? 'tú' : host?.name ?? '—'}</span>
+              <span>
+                {room.users.length} {room.users.length === 1 ? 'persona' : 'personas'}
+              </span>
+              <span>
+                código <b className="jt-code">{room.code}</b>
+              </span>
+              {track &&
+                (synced ? (
+                  <span className="jt-sync">
+                    en sincronía <i aria-hidden="true" />
+                  </span>
+                ) : (
+                  <button className="jt-resync" onClick={() => window.dezzy.together.requestSync()}>
+                    <Icon name="sync" size={16} /> Sincronizar
+                  </button>
+                ))}
+            </small>
           </div>
-        ) : (
-          <div className="nowroom" style={{ gridTemplateColumns: '1fr' }}>
-            <StateBox icon="queue_music" title="Todavía no suena nada">
-              {isHost ? 'Pon cualquier canción en Dezzy y sonará en la sala.' : 'Cuando el anfitrión ponga una canción, sonará aquí.'}
-            </StateBox>
-          </div>
-        )}
-
-        <div className="sec-head" style={{ margin: '6px 0 0' }}>
-          <b style={{ fontSize: 18, fontWeight: 500, flex: 1 }}>A continuación</b>
-        </div>
-        {canAdd && <AddSong isHost={isHost} />}
-        {room.queue.length === 0 ? (
-          <p className="muted">La cola está vacía.</p>
-        ) : (
-          room.queue.map((q, i) => (
-            <div className="q" key={`${q.id}-${i}`}>
-              <Thumb src={q.thumbnail} />
-              <div className="t">
-                <b>{q.title}</b>
-                <small>
-                  {q.artist}
-                  {q.suggestedBy && ` · propuesta por ${q.suggestedBy}`}
-                </small>
-              </div>
-              {canControl && (
-                <button
-                  className="iconbtn"
-                  onClick={() => playTracks([roomTrack(q), ...room.queue.slice(i + 1).map(roomTrack)], 0)}
-                  aria-label={`Poner ahora ${q.title}`}
-                  title="Poner ahora"
-                >
-                  <Icon name="play_arrow" />
-                </button>
-              )}
-              {isHost && (
-                <button
-                  className="iconbtn"
-                  onClick={() => window.dezzy.together.playback('queue_remove', { trackId: q.id })}
-                  aria-label={`Quitar ${q.title} de la cola`}
-                  title="Quitar"
-                >
-                  <Icon name="close" />
-                </button>
-              )}
-            </div>
-          ))
-        )}
-
-        <Suggestions s={s} />
-
-        {isHost && <Settings settings={room.settings} />}
+        </header>
       </div>
 
-      <aside className="surface people" aria-label="Participantes y chat">
-        <h6>Participantes · {room.users.length}</h6>
-        {room.users.map((u) => (
-          <div className="person" key={u.id}>
-            <Avatar src={null} name={u.name} size={34} />
-            <div className="t">
-              <b>
-                {u.name}
-                {u.id === me && ' (tú)'}
-              </b>
-              <small>
-                {u.isHost ? 'Anfitrión' : 'Invitado'}
-                {!u.connected && ' · desconectado'}
-              </small>
-            </div>
-            {isHost && u.id !== me && (
-              <>
-                <button className="iconbtn" onClick={() => window.dezzy.together.transferHost(u.id)} aria-label={`Hacer anfitrión a ${u.name}`} title="Hacer anfitrión">
-                  <Icon name="star" />
-                </button>
-                <button className="iconbtn" onClick={() => window.dezzy.together.kick(u.id)} aria-label={`Echar a ${u.name}`} title="Echar de la sala">
-                  <Icon name="person_remove" />
-                </button>
-              </>
+      <div className="coll-body">
+        <div className="coll-actions">
+          <button
+            className="coll-play"
+            disabled={!track || (!canControl && synced)}
+            aria-label={!synced ? 'Sincronizar con la sala' : playing ? 'Pausar' : 'Reproducir'}
+            title={!synced ? 'Sincronizar' : playing ? 'Pausar' : 'Reproducir'}
+            onClick={() => (synced ? toggle() : window.dezzy.together.requestSync())}
+          >
+            <Icon name={synced && playing ? 'pause' : 'play_arrow'} filled size={32} />
+          </button>
+          <button className={`lib-tool${panel === 'invite' ? ' on' : ''}`} aria-expanded={panel === 'invite'} onClick={() => setPanel(panel === 'invite' ? null : 'invite')}>
+            <Icon name="qr_code_2" size={20} /> Invitar
+          </button>
+          {isHost && (
+            <button className={`coll-act${panel === 'settings' ? ' on' : ''}`} aria-expanded={panel === 'settings'} aria-label="Ajustes de la sala" title="Ajustes de la sala" onClick={() => setPanel(panel === 'settings' ? null : 'settings')}>
+              <Icon name="tune" size={28} />
+            </button>
+          )}
+          <span className="grow" />
+          <button className="lib-tool jt-leave" onClick={() => void window.dezzy.together.leave()}>
+            <Icon name="logout" size={20} /> Salir de la sala
+          </button>
+        </div>
+
+        {panel === 'invite' && <RoomCode code={room.code} />}
+        {panel === 'settings' && isHost && <Settings settings={room.settings} />}
+
+        <div className="jt-cols">
+          <div className="jt-main">
+            {track ? (
+              <div className="jt-now">
+                <Thumb src={track.thumbnail} />
+                <div className="jt-now-t">
+                  <small>{room.playing ? 'Sonando en la sala' : 'En pausa'}</small>
+                  <b>{track.title}</b>
+                  <span>
+                    {track.artist} · la puso {track.suggestedBy ?? host?.name ?? 'el anfitrión'}
+                  </span>
+                  <div className="jt-bar" aria-hidden="true">
+                    <i style={{ width: `${duration ? Math.min(100, (pos / duration) * 100) : 0}%` }} />
+                  </div>
+                </div>
+                <span className="jt-time">
+                  {formatTime(pos)} / {formatTime(duration)}
+                </span>
+              </div>
+            ) : (
+              <StateBox icon="queue_music" title="Todavía no suena nada">
+                {isHost ? 'Pon cualquier canción en Dezzy y sonará en la sala.' : 'Cuando el anfitrión ponga una canción, sonará aquí.'}
+              </StateBox>
             )}
-          </div>
-        ))}
-        {s.pending.map((p) => (
-          <div className="person" key={p.id}>
-            <Avatar src={null} name={p.name} size={34} />
-            <div className="t">
-              <b>{p.name}</b>
-              <small>Pendiente de aprobación</small>
+
+            <div className="jt-sec">
+              <h2>A continuación</h2>
+              {canAdd && <AddSong isHost={isHost} />}
             </div>
-            <button className="btn filled" onClick={() => window.dezzy.together.approve(p.id, true)}>
-              Aceptar
-            </button>
-            <button className="iconbtn" onClick={() => window.dezzy.together.approve(p.id, false)} aria-label={`Rechazar a ${p.name}`}>
-              <Icon name="close" />
-            </button>
+            {room.queue.length === 0 ? (
+              <p className="muted">La cola está vacía.</p>
+            ) : (
+              <div className="jt-table" role="table" aria-label="A continuación">
+                <div className="jt-row jt-head" role="row">
+                  <span>#</span>
+                  <span>Título</span>
+                  <span>Propuesta por</span>
+                  <span />
+                </div>
+                {room.queue.map((q, i) => (
+                  <div className="jt-row" role="row" key={`${q.id}-${i}`}>
+                    <span className="rk-n">
+                      <em>{i + 1}</em>
+                    </span>
+                    <span className="dl-title">
+                      <Thumb src={q.thumbnail} />
+                      <span>
+                        <b>{q.title}</b>
+                        <small>{q.artist}</small>
+                      </span>
+                    </span>
+                    <span className="jt-by">{q.suggestedBy ?? host?.name ?? '—'}</span>
+                    <span className="jt-row-acts">
+                      {canControl && (
+                        <button className="icon-btn" onClick={() => playTracks([roomTrack(q), ...room.queue.slice(i + 1).map(roomTrack)], 0)} aria-label={`Poner ahora ${q.title}`} title="Poner ahora">
+                          <Icon name="play_arrow" />
+                        </button>
+                      )}
+                      {isHost && (
+                        <button className="icon-btn" onClick={() => window.dezzy.together.playback('queue_remove', { trackId: q.id })} aria-label={`Quitar ${q.title} de la cola`} title="Quitar">
+                          <Icon name="close" />
+                        </button>
+                      )}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <Suggestions s={s} />
           </div>
-        ))}
-        <h6>Chat de la sala</h6>
-        <Chat s={s} />
-        <button className="btn outlined" onClick={() => void window.dezzy.together.leave()}>
-          <Icon name="logout" /> Dejar la sala
-        </button>
-      </aside>
+
+          <aside className="jt-side" aria-label="Participantes y chat">
+            <section className="jt-tile">
+              <h3>Participantes · {room.users.length}</h3>
+              {room.users.map((u) => (
+                <div className="person" key={u.id}>
+                  <Avatar src={null} name={u.name} size={32} />
+                  <div className="t">
+                    <b>
+                      {u.name}
+                      {u.id === me && ' (tú)'}
+                    </b>
+                    <small>
+                      {u.isHost ? 'Anfitrión' : 'Invitado'}
+                      {!u.connected && ' · desconectado'}
+                    </small>
+                  </div>
+                  {isHost && u.id !== me && (
+                    <>
+                      <button className="icon-btn" onClick={() => window.dezzy.together.transferHost(u.id)} aria-label={`Hacer anfitrión a ${u.name}`} title="Hacer anfitrión">
+                        <Icon name="star" size={20} />
+                      </button>
+                      <button className="icon-btn" onClick={() => window.dezzy.together.kick(u.id)} aria-label={`Echar a ${u.name}`} title="Echar de la sala">
+                        <Icon name="person_remove" size={20} />
+                      </button>
+                    </>
+                  )}
+                </div>
+              ))}
+              {s.pending.map((p) => (
+                <div className="person" key={p.id}>
+                  <Avatar src={null} name={p.name} size={32} />
+                  <div className="t">
+                    <b>{p.name}</b>
+                    <small>Pendiente de aprobación</small>
+                  </div>
+                  <button className="btn filled" onClick={() => window.dezzy.together.approve(p.id, true)}>
+                    Aceptar
+                  </button>
+                  <button className="icon-btn" onClick={() => window.dezzy.together.approve(p.id, false)} aria-label={`Rechazar a ${p.name}`}>
+                    <Icon name="close" />
+                  </button>
+                </div>
+              ))}
+            </section>
+            <section className="jt-tile jt-chat">
+              <h3>Chat de la sala</h3>
+              <Chat s={s} />
+            </section>
+          </aside>
+        </div>
+      </div>
     </div>
   )
 }
@@ -570,9 +614,9 @@ function Suggestions({ s }: { s: InRoom }) {
   const auto = room.settings.autoQueueVotes
   const hint = auto > 0 ? `Entran solas en la cola con ${auto} ${auto === 1 ? 'voto' : 'votos'}` : isHost ? 'Tú decides cuáles suenan' : 'El anfitrión decide cuáles suenan'
   return (
-    <section className="surface sugg" aria-label="Votaciones">
+    <section className="sugg jt-sugg" aria-label="Votaciones">
       <div className="sugg-head">
-        <b>Votaciones</b>
+        <h2>Votaciones</h2>
         <small className="muted">{hint}</small>
       </div>
       {list.length === 0 && <p className="muted">Aún no hay propuestas. {isHost ? 'Los invitados pueden proponer desde su móvil.' : 'Propón una canción con el buscador de arriba.'}</p>}
@@ -587,6 +631,20 @@ function Suggestions({ s }: { s: InRoom }) {
                 {x.track.artist} · propuesta por {x.fromId === me ? 'ti' : x.fromName}
               </small>
             </div>
+            {auto > 0 && (
+              <span className="jt-votebar" title={`${x.votes} de ${auto} votos`}>
+                {x.votes >= auto ? (
+                  <em>entra ya ✓</em>
+                ) : (
+                  <>
+                    <span>
+                      <i style={{ width: `${Math.min(100, (x.votes / auto) * 100)}%` }} />
+                    </span>
+                    {x.votes}/{auto}
+                  </>
+                )}
+              </span>
+            )}
             <button
               className={`vote${mine ? ' on' : ''}`}
               aria-pressed={mine}
@@ -624,8 +682,8 @@ const SETTINGS: { key: BoolSetting; label: string }[] = [
 
 function Settings({ settings }: { settings: RoomSettings }) {
   return (
-    <div className="surface" style={{ padding: 14, marginTop: 8 }}>
-      <b style={{ fontWeight: 500 }}>Ajustes de la sala</b>
+    <div className="jt-tile jt-settings">
+      <h3>Ajustes de la sala</h3>
       <div className="room-settings" style={{ marginTop: 8 }}>
         {SETTINGS.map((s) => (
           <label key={s.key}>

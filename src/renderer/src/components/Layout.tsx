@@ -1,5 +1,6 @@
 import { SOCIAL_ENABLED } from '@shared/features'
-import type { CSSProperties, ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import type { MusicItem } from '@shared/music'
 import { hiRes } from '../lib/art'
 import { useAccounts } from '../store/accounts'
 import { currentTrack, formatTime, usePlayer } from '../store/player'
@@ -9,7 +10,7 @@ import { Avatar } from './Brand'
 import { Icon } from './Icon'
 import { AppIcon } from './AppIcon'
 import { DevicesButton } from './DevicesPanel'
-import { openArtistByName } from '../lib/open'
+import { openArtistByName, openItem } from '../lib/open'
 
 /** Franja superior arrastrable; los botones de ventana los pinta el sistema encima. */
 export function TitleBar({ title = 'Dezzy' }: { title?: string }) {
@@ -22,10 +23,8 @@ export function TitleBar({ title = 'Dezzy' }: { title?: string }) {
   )
 }
 
-const NAV: { route: Route; label: string; icon: string }[] = [
-  { route: 'home', label: 'Inicio', icon: 'home' },
-  { route: 'search', label: 'Buscar', icon: 'search' },
-  { route: 'library', label: 'Biblioteca', icon: 'library_music' },
+/** Accesos de la barra superior (lo que antes iba en la barra lateral). */
+const QUICK: { route: Route; label: string; icon: string }[] = [
   { route: 'map', label: 'Mapa musical', icon: 'public' },
   { route: 'rankings', label: 'Rankings', icon: 'leaderboard' },
   ...(SOCIAL_ENABLED ? [{ route: 'social' as Route, label: 'Social', icon: 'group' }] : []),
@@ -33,63 +32,265 @@ const NAV: { route: Route; label: string; icon: string }[] = [
   { route: 'downloads', label: 'Descargas', icon: 'download' },
 ]
 
-/** Pantallas que cuelgan de otra entrada de la barra (se marca la de arriba). */
+/** Pantallas que cuelgan de otra entrada (se marca la de arriba). */
 const PARENT: Partial<Record<Route, Route>> = { stats: 'library', timemachine: 'home' }
 
-export function Sidebar() {
+/** Barra superior global: logo, atrás, inicio, el buscador en píldora y los accesos. Arrastra la ventana. */
+export function AppBar() {
+  const mac = window.dezzy.platform === 'darwin'
   const route = useUi((s) => s.route)
+  const canBack = useUi((s) => s.stack.length > 0 || s.route !== 'home')
   const navigate = useUi((s) => s.navigate)
+  const youtube = useAccounts((s) => s.accounts.youtube)
+  const active = PARENT[route] ?? route
+  const query = useUi((s) => s.searchQuery)
+  const setQuery = useUi((s) => s.setSearchQuery)
+  const searchInput = useRef<HTMLInputElement>(null)
+
+  // Ctrl K (o Cmd K) abre Buscar desde cualquier pantalla.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        if (useUi.getState().route === 'search') searchInput.current?.select()
+        else useUi.getState().openPage('search')
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
   return (
-    <aside className="panel sidebar">
-      <nav className="nav" aria-label="Secciones">
-        {NAV.map((item) => {
-          const active = item.route === (PARENT[route] ?? route)
-          return (
-            <button
-              key={item.route}
-              className={`nav-item${active ? ' active' : ''}`}
-              aria-current={active ? 'page' : undefined}
-              title={item.label}
-              onClick={() => navigate(item.route)}
-            >
-              <Icon name={item.icon} filled={active} />
-              {item.label}
-            </button>
-          )
-        })}
-      </nav>
-      <div className="sidebar-spacer" />
-      <nav className="nav">
+    <header className={`titlebar appbar${mac ? ' mac' : ''}`}>
+      <AppIcon size={30} corner={0.28} className="appbar-logo" />
+      <button className="appbar-nav" disabled={!canBack} aria-label="Atrás" title="Atrás" onClick={() => useUi.getState().back()}>
+        <Icon name="chevron_left" size={26} />
+      </button>
+      <span className="appbar-center">
         <button
-          className={`nav-item${route === 'settings' ? ' active' : ''}`}
+          className={`appbar-home${active === 'home' ? ' on' : ''}`}
+          aria-label="Inicio"
+          aria-current={active === 'home' ? 'page' : undefined}
+          title="Inicio"
+          onClick={() => navigate('home')}
+        >
+          <Icon name="home" filled={active === 'home'} size={26} />
+        </button>
+        {route === 'search' ? (
+          <label className="appbar-search on">
+            <Icon name="search" size={24} />
+            <input
+              ref={searchInput}
+              autoFocus
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => e.key === 'Escape' && (query ? setQuery('') : useUi.getState().back())}
+              placeholder="¿Qué quieres reproducir?"
+              aria-label="Buscar canciones, artistas, álbumes y playlists"
+              spellCheck={false}
+            />
+            {query && (
+              <button className="appbar-clear" aria-label="Borrar la búsqueda" title="Borrar" onClick={() => {
+                setQuery('')
+                searchInput.current?.focus()
+              }}>
+                <Icon name="close" size={22} />
+              </button>
+            )}
+          </label>
+        ) : (
+          <button className="appbar-search" onClick={() => useUi.getState().openPage('search')}>
+            <Icon name="search" size={24} />
+            <span>¿Qué quieres reproducir?</span>
+            <kbd>Ctrl K</kbd>
+          </button>
+        )}
+      </span>
+      <span className="appbar-end">
+        {QUICK.map((q) => (
+          <button
+            key={q.route}
+            className={`appbar-icon${active === q.route ? ' on' : ''}`}
+            aria-label={q.label}
+            aria-current={active === q.route ? 'page' : undefined}
+            title={q.label}
+            onClick={() => navigate(q.route)}
+          >
+            <Icon name={q.icon} filled={active === q.route} size={22} />
+          </button>
+        ))}
+        <button
+          className={`appbar-icon${route === 'settings' ? ' on' : ''}`}
+          aria-label="Ajustes"
           aria-current={route === 'settings' ? 'page' : undefined}
+          title="Ajustes"
           onClick={() => navigate('settings')}
         >
-          <Icon name="settings" filled={route === 'settings'} />
-          Ajustes
+          <Icon name="settings" filled={route === 'settings'} size={22} />
         </button>
-      </nav>
+        <button className="account-button appbar-avatar" onClick={() => navigate('settings')} aria-label="Cuentas y ajustes" title={youtube?.name ?? 'Cuenta'}>
+          <Avatar src={youtube?.avatar ?? null} name={youtube?.name ?? null} size={32} />
+        </button>
+      </span>
+    </header>
+  )
+}
+
+const LIKED_IDS = new Set(['LM', 'sp:liked'])
+/** El tipo ya va delante; se quita si el subtítulo de YouTube también lo trae. */
+const LEAD_TYPE = /^((álbum|album|playlist|lista de reproducción|artista|sencillo|ep)\s*•\s*)+/i
+type LibFilter = 'all' | 'playlist' | 'artist' | 'album'
+const LIB_CHIPS: { id: Exclude<LibFilter, 'all'>; label: string }[] = [
+  { id: 'playlist', label: 'Playlists' },
+  { id: 'artist', label: 'Artistas' },
+  { id: 'album', label: 'Álbumes' },
+]
+
+/** Panel izquierdo «Tu biblioteca»: tus playlists, artistas y álbumes. Se pliega a una columna de portadas. */
+export function LibraryPanel() {
+  const collapsed = useUi((s) => s.libCollapsed)
+  const openCollection = useUi((s) => s.collection)
+  const openArtist = useUi((s) => s.artist)
+  const route = useUi((s) => s.route)
+  const accounts = useAccounts((s) => s.accounts)
+  const [items, setItems] = useState<MusicItem[] | null>(null)
+  const [filter, setFilter] = useState<LibFilter>('all')
+  const [query, setQuery] = useState<string | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    void window.dezzy.music.library().then((r) => {
+      if (!alive) return
+      const all = r.ok ? r.shelves.flatMap((sh) => sh.items) : []
+      const seen = new Set<string>()
+      const list = [...all.filter((i) => LIKED_IDS.has(i.id)), ...all.filter((i) => !LIKED_IDS.has(i.id))].filter((i) => {
+        if (i.type === 'song' || i.type === 'video' || seen.has(i.id)) return false
+        seen.add(i.id)
+        return true
+      })
+      setItems(list)
+    })
+    return () => {
+      alive = false
+    }
+  }, [accounts.youtube?.connectedAt, accounts.spotify?.connectedAt])
+
+  const q = query?.trim().toLowerCase() ?? ''
+  const shown = (items ?? []).filter((i) => (filter === 'all' || i.type === filter) && (!q || `${i.title} ${i.subtitle}`.toLowerCase().includes(q)))
+  const isActive = (i: MusicItem) =>
+    (route === 'collection' && openCollection?.id === i.id) || (route === 'artist' && !!openArtist?.id && openArtist.id === i.id)
+  const typeLabel = (i: MusicItem) => (i.type === 'artist' ? 'Artista' : i.type === 'album' ? 'Álbum' : 'Playlist')
+
+  return (
+    <aside className={`panel lib${collapsed ? ' collapsed' : ''}`} aria-label="Tu biblioteca">
+      <header className="lib-head">
+        <button className="lib-title" onClick={() => useUi.getState().toggleLibrary()} title={collapsed ? 'Abrir Tu biblioteca' : 'Plegar Tu biblioteca'}>
+          <Icon name={collapsed ? 'left_panel_open' : 'library_music'} filled size={24} />
+          {!collapsed && <span>Tu biblioteca</span>}
+        </button>
+        {!collapsed && (
+          <>
+            <span className="grow" />
+            <button className="lib-round" aria-label="Crear playlist" title="Crear playlist" onClick={() => useUi.getState().openPlaylistDialog([], null, '')}>
+              <Icon name="add" size={20} />
+            </button>
+            <button className="lib-round" aria-label="Abrir la biblioteca completa" title="Biblioteca completa" onClick={() => useUi.getState().navigate('library')}>
+              <Icon name="arrow_forward" size={20} />
+            </button>
+          </>
+        )}
+      </header>
+
+      {!collapsed && (
+        <>
+          <div className="lib-chips" role="toolbar" aria-label="Filtrar la biblioteca">
+            {filter !== 'all' && (
+              <button className="lib-chip x" aria-label="Quitar el filtro" onClick={() => setFilter('all')}>
+                <Icon name="close" size={16} />
+              </button>
+            )}
+            {LIB_CHIPS.filter((c) => filter === 'all' || filter === c.id).map((c) => (
+              <button key={c.id} className={`lib-chip${filter === c.id ? ' on' : ''}`} aria-pressed={filter === c.id} onClick={() => setFilter(filter === c.id ? 'all' : c.id)}>
+                {c.label}
+              </button>
+            ))}
+          </div>
+          <div className="lib-tools">
+            {query === null ? (
+              <button className="lib-round sm" aria-label="Buscar en tu biblioteca" title="Buscar en tu biblioteca" onClick={() => setQuery('')}>
+                <Icon name="search" size={18} />
+              </button>
+            ) : (
+              <label className="lib-find">
+                <Icon name="search" size={18} />
+                <input
+                  autoFocus
+                  value={query}
+                  placeholder="Buscar en Tu biblioteca"
+                  onChange={(e) => setQuery(e.target.value)}
+                  onBlur={() => !query && setQuery(null)}
+                  onKeyDown={(e) => e.key === 'Escape' && setQuery(null)}
+                />
+              </label>
+            )}
+            <span className="grow" />
+            <span className="lib-sort">
+              Recientes <Icon name="list" size={18} />
+            </span>
+          </div>
+        </>
+      )}
+
+      <div className="lib-list">
+        {items === null &&
+          [0, 1, 2, 3, 4, 5].map((k) => (
+            <span key={k} className="lib-row skel" aria-hidden="true">
+              <span className="skeleton lib-art" />
+            </span>
+          ))}
+        {items !== null && shown.length === 0 && !collapsed && (
+          <div className="lib-empty">
+            {items.length === 0 ? (
+              <>
+                <b>Crea tu primera playlist</b>
+                <span>Vincula Dezzy en tu móvil para ver aquí tus listas, o crea una nueva.</span>
+                <button className="btn lib-cta" onClick={() => useUi.getState().openSettings('link')}>
+                  Vincular el móvil
+                </button>
+              </>
+            ) : (
+              <span>No hay nada que coincida.</span>
+            )}
+          </div>
+        )}
+        {shown.map((i) => (
+          <button key={i.id} className={`lib-row${isActive(i) ? ' on' : ''}`} title={collapsed ? i.title : undefined} onClick={() => openItem(i)}>
+            <span className={`lib-art${i.type === 'artist' ? ' round' : ''}${LIKED_IDS.has(i.id) ? ' liked' : ''}`}>
+              {LIKED_IDS.has(i.id) ? (
+                <Icon name="favorite" filled size={22} />
+              ) : i.thumbnail ? (
+                <img src={hiRes(i.thumbnail, 120)} alt="" loading="lazy" referrerPolicy="no-referrer" />
+              ) : (
+                <Icon name={i.type === 'artist' ? 'person' : 'queue_music'} size={22} />
+              )}
+            </span>
+            {!collapsed && (
+              <span className="lib-text">
+                <b>{i.title}</b>
+                <small>{[typeLabel(i), i.subtitle.replace(LEAD_TYPE, '')].filter(Boolean).join(' • ')}</small>
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
     </aside>
   )
 }
 
+/** Fila de acciones propias de cada pantalla (Volver, filtros…). El buscador y la cuenta están arriba. */
 export function TopBar({ children }: { children?: ReactNode }) {
-  const youtube = useAccounts((s) => s.accounts.youtube)
-  const navigate = useUi((s) => s.navigate)
-  return (
-    <div className="topbar">
-      <button className="search-field" onClick={() => navigate('search')}>
-        <Icon name="search" />
-        <span>Canciones, artistas, letras…</span>
-        <kbd>Ctrl K</kbd>
-      </button>
-      {children}
-      <span className="grow" />
-      <button className="account-button" onClick={() => navigate('settings')} aria-label="Cuentas y ajustes">
-        <Avatar src={youtube?.avatar ?? null} name={youtube?.name ?? null} />
-      </button>
-    </div>
-  )
+  if (!children) return null
+  return <div className="topbar">{children}</div>
 }
 
 /** Barra de rango con el tramo recorrido pintado (las barras nativas no lo hacen). */
@@ -246,8 +447,15 @@ export function PlayerBar() {
         >
           <Icon name="view_sidebar" size={20} />
         </button>
-        <button disabled={!has} aria-label="Letras" title="Letras" onClick={() => ui.setNowPlaying(true)}>
-          <Icon name="lyrics" size={20} />
+        <button
+          disabled={!has}
+          className={ui.nowPlaying ? 'on' : undefined}
+          aria-label={ui.nowPlaying ? 'Cerrar Reproduciendo' : 'Reproduciendo a pantalla completa'}
+          aria-pressed={ui.nowPlaying}
+          title={ui.nowPlaying ? 'Cerrar Reproduciendo' : 'Reproduciendo con letra'}
+          onClick={() => ui.setNowPlaying(!ui.nowPlaying)}
+        >
+          <Icon name={ui.nowPlaying ? 'close_fullscreen' : 'lyrics'} size={20} />
         </button>
         <button
           className={ui.queueOpen ? 'on' : undefined}

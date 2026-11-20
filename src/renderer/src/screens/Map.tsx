@@ -4,7 +4,6 @@ import { CHART_GENRES, COUNTRIES, GLOBAL, countryName, type ChartGenre, type Gen
 import { Avatar } from '../components/Brand'
 import { defaultCountry, useTopChart } from '../components/Charts'
 import { Icon } from '../components/Icon'
-import { TopBar } from '../components/Layout'
 import { Flag, StateBox, Thumb, timeAgo } from '../components/Section'
 import { MAP_H, MAP_W, landDots, project } from '../lib/worldLand'
 import { SOCIAL_ENABLED } from '@shared/features'
@@ -39,6 +38,7 @@ export function MapScreen() {
   const [filter, setFilter] = useState<Filter>('all')
   const [genre, setGenre] = useState<ChartGenre>('all')
   const [world, setWorld] = useState(false)
+  const [genreOpen, setGenreOpen] = useState(false)
   const [tops, setTops] = useState<Record<string, Track>>({})
   const [query, setQuery] = useState('')
   const [selection, setSelection] = useState<Selection>({ kind: 'country', code: mapFocus ?? defaultCountry() })
@@ -193,8 +193,7 @@ export function MapScreen() {
 
   return (
     <>
-      <TopBar />
-      <div className="mapview">
+      <div className="mapview map-a">
         <div
           ref={wrap}
           className={`mapcanvas${dragging ? ' dragging' : ''}`}
@@ -295,12 +294,29 @@ export function MapScreen() {
                 <Icon name={f.icon} size={18} /> {f.label}
               </button>
             ))}
-            <div className="map-genres" role="radiogroup" aria-label="Género">
-              {CHART_GENRES.map(([g, label]) => (
-                <button key={g} role="radio" aria-checked={genre === g} className={`chip${genre === g ? ' on' : ''}`} onClick={() => setGenre(g)}>
-                  {label}
-                </button>
-              ))}
+            <div className="map-genre-pick">
+              <button className={`chip${genre !== 'all' ? ' on' : ''}`} aria-haspopup="listbox" aria-expanded={genreOpen} onClick={() => setGenreOpen(!genreOpen)}>
+                Género: {genre === 'all' ? 'todos' : CHART_GENRES.find(([g]) => g === genre)?.[1]} <Icon name="expand_more" size={18} />
+              </button>
+              {genreOpen && (
+                <div className="map-genre-menu" role="listbox" aria-label="Género">
+                  {CHART_GENRES.map(([g, label]) => (
+                    <button
+                      key={g}
+                      role="option"
+                      aria-selected={genre === g}
+                      className={genre === g ? 'on' : undefined}
+                      onClick={() => {
+                        setGenre(g)
+                        setGenreOpen(false)
+                      }}
+                    >
+                      <span className="grow">{g === 'all' ? 'Todos los géneros' : label}</span>
+                      {genre === g && <Icon name="check" size={18} />}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
@@ -357,8 +373,9 @@ export function MapScreen() {
           </div>
         </div>
 
-        <aside className="sheet" aria-label="Detalle">
-          {selectedCountry && <CountrySheet code={selectedCountry.code} genre={genre} world={world} onWorld={setWorld} onPick={(code) => {
+        {selection && (
+        <aside className={`sheet map-sheet${selectedCountry ? ' country' : ''}`} aria-label="Detalle">
+          {selectedCountry && <CountrySheet code={selectedCountry.code} genre={genre} world={world} onWorld={setWorld} onClose={() => setSelection(null)} onPick={(code) => {
             setWorld(false)
             const c = COUNTRIES.find((x) => x.code === code)
             setSelection({ kind: 'country', code })
@@ -367,17 +384,19 @@ export function MapScreen() {
           {person && <PersonSheet listener={person} />}
           {selection?.kind === 'person' && !person && <StateBox icon="person_off" title="Ya no está compartiendo" />}
         </aside>
+        )}
       </div>
     </>
   )
 }
 
 /** Hoja lateral de un país: géneros y top, como la del Mapa musical del móvil. */
-function CountrySheet({ code, genre, world, onWorld, onPick }: { code: string; genre: ChartGenre; world: boolean; onWorld(w: boolean): void; onPick(code: string): void }) {
+function CountrySheet({ code, genre, world, onWorld, onPick, onClose }: { code: string; genre: ChartGenre; world: boolean; onWorld(w: boolean): void; onPick(code: string): void; onClose(): void }) {
   const shown = world ? GLOBAL : code
   const { chart, reload } = useTopChart(shown, genre)
   const genreLabel = CHART_GENRES.find(([g]) => g === genre)?.[1] ?? ''
   const playTracks = usePlayer((s) => s.playTracks)
+  const openPage = useUi((s) => s.openPage)
   const [genres, setGenres] = useState<GenreShare[] | null>(null)
   const [all, setAll] = useState(false)
   const tracks = useMemo(() => (chart?.ok ? chart.entries.map((e) => e.track) : []), [chart])
@@ -419,21 +438,50 @@ function CountrySheet({ code, genre, world, onWorld, onPick }: { code: string; g
       </>
     )
 
+  const title = genre === 'all' ? countryName(shown) : `${genreLabel} · ${countryName(shown)}`
+  const shuffle = () => {
+    const copy = [...tracks]
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1))
+      ;[copy[i], copy[j]] = [copy[j]!, copy[i]!]
+    }
+    playTracks(copy, 0)
+  }
+
   return (
     <>
-      <div className="segmented sheet-scope" role="radiogroup" aria-label="Qué top ver">
-        <button role="radio" aria-checked={!world} className={!world ? 'on' : undefined} onClick={() => onWorld(false)}>
-          <Flag code={code} /> {countryName(code)}
-        </button>
-        <button role="radio" aria-checked={world} className={world ? 'on' : undefined} onClick={() => onWorld(true)}>
-          <Icon name="public" size={18} /> Top mundial
+      <div className="ms-top">
+        {world ? <Icon name="public" size={20} /> : <Flag code={code} />}
+        <span className="ms-kicker">{world ? 'Top mundial' : 'Top del país'}</span>
+        <span className="grow" />
+        <button className="icon-btn" onClick={onClose} aria-label="Cerrar el top">
+          <Icon name="close" />
         </button>
       </div>
-      <h5>
-        {world ? <Icon name="public" /> : <Flag code={code} />} {genre === 'all' ? `Top · ${countryName(shown)}` : `Top ${genreLabel} · ${countryName(shown)}`}
-      </h5>
+      <h1 className="ms-name">{title}</h1>
+      <p className="ms-meta">{chart?.ok ? `${chart.entries.length} canciones · actualizado ${timeAgo(chart.updatedAt)}` : 'Cargando el top…'}</p>
+      <div className="coll-actions ms-actions">
+        <button className="coll-play" onClick={() => playTracks(tracks, 0)} disabled={!tracks.length} aria-label="Reproducir el top" title="Reproducir el top">
+          <Icon name="play_arrow" filled size={30} />
+        </button>
+        <button className="coll-act" onClick={shuffle} disabled={!tracks.length} aria-label="Aleatorio" title="Aleatorio">
+          <Icon name="shuffle" size={26} />
+        </button>
+        <button className="coll-act" onClick={() => openPage('rankings')} aria-label="Abrir Rankings" title="Abrir Rankings">
+          <Icon name="leaderboard" size={26} />
+        </button>
+        <span className="grow" />
+        <div className="ms-scope" role="radiogroup" aria-label="Qué top ver">
+          <button role="radio" aria-checked={!world} className={`chip${!world ? ' on' : ''}`} onClick={() => onWorld(false)}>
+            {countryName(code)}
+          </button>
+          <button role="radio" aria-checked={world} className={`chip${world ? ' on' : ''}`} onClick={() => onWorld(true)}>
+            Mundial
+          </button>
+        </div>
+      </div>
       {genre === 'all' && genres && genres.length > 0 && (
-        <div className="genres">
+        <div className="genres ms-genres">
           {genres.slice(0, 6).map((g) => (
             <span key={g.genre}>
               {g.genre} · {Math.round(g.share * 100)} %
@@ -441,9 +489,6 @@ function CountrySheet({ code, genre, world, onWorld, onPick }: { code: string; g
           ))}
         </div>
       )}
-      <button className="btn filled" onClick={() => playTracks(tracks, 0)} disabled={!tracks.length}>
-        <Icon name="play_arrow" filled /> Reproducir el top
-      </button>
       {chart === null && <div className="loading-line" aria-label="Cargando" />}
       {chart && !chart.ok && (
         <StateBox icon="cloud_off" title="No he podido cargar el top" action={<button className="btn tonal" onClick={reload}>Reintentar</button>}>
@@ -451,25 +496,34 @@ function CountrySheet({ code, genre, world, onWorld, onPick }: { code: string; g
         </StateBox>
       )}
       {chart?.ok && (
-        <div className="toplist">
-          {chart.entries.slice(0, 10).map((e, i) => (
-            <button key={`${e.rank}-${e.track.videoId ?? e.track.title}`} className="t" onClick={() => playTracks(tracks, i)} aria-label={`Reproducir ${e.track.title}`}>
-              <span className="pos">{e.rank}</span>
+        <div className="ms-list">
+          {chart.entries.slice(0, 20).map((e, i) => (
+            <button key={`${e.rank}-${e.track.videoId ?? e.track.title}`} className="ms-row" onClick={() => playTracks(tracks, i)} aria-label={`Reproducir ${e.track.title}`}>
+              <span className="ms-pos">{e.rank}</span>
               <Thumb src={e.track.thumbnail} />
-              <span className="grow">
+              <span className="grow ms-t">
                 <b>{e.track.title}</b>
                 <small>{e.track.artists}</small>
               </span>
-              {e.previous === null && <span className="badge new">Nuevo</span>}
+              <Change rank={e.rank} previous={e.previous} />
             </button>
           ))}
         </div>
       )}
-      <button className="btn text" onClick={() => setAll(true)}>
-        <Icon name="public" /> Ver todos los países
+      <button className="lib-tool ms-all" onClick={() => setAll(true)}>
+        <Icon name="public" size={20} /> Ver todos los países
       </button>
     </>
   )
+}
+
+/** Subida, bajada, igual o «Nuevo» frente a la foto anterior del top. */
+export function Change({ rank, previous }: { rank: number; previous: number | null }) {
+  if (previous === null) return <span className="rk-chg new">Nuevo</span>
+  const d = previous - rank
+  if (d > 0) return <span className="rk-chg up" aria-label={`Sube ${d}`}>▲{d}</span>
+  if (d < 0) return <span className="rk-chg down" aria-label={`Baja ${-d}`}>▼{-d}</span>
+  return <span className="rk-chg same" aria-label="Igual">=</span>
 }
 
 function PersonSheet({ listener }: { listener: MapListener }) {

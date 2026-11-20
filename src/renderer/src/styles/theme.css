@@ -1,22 +1,22 @@
-/* Paleta de Dezzy (Material 3, esquema oscuro con primario rosa). */
+/* Paleta de Dezzy: negro y grises neutros (estilo Spotify) con el coral de Dezzy de acento. */
 :root {
   color-scheme: dark;
-  --primary: #ffb2b9;
-  --on-primary: #5f1320;
-  --primary-container: #7d2833;
+  --primary: #f2606d;
+  --on-primary: #1a0407;
+  --primary-container: #5a1f27;
   --on-primary-container: #ffdadc;
-  --secondary-container: #5c3f41;
-  --on-secondary-container: #ffdadc;
+  --secondary-container: #2a2a2a;
+  --on-secondary-container: #ffffff;
   --tertiary: #e8c08e;
-  --surface: #1a1112;
-  --surface-low: #22191a;
-  --surface-container: #261d1e;
-  --surface-high: #312828;
-  --surface-highest: #3c3233;
-  --on-surface: #f0dedf;
-  --on-surface-variant: #d7c1c2;
-  --outline: #a08c8d;
-  --outline-variant: #524344;
+  --surface: #000000;
+  --surface-low: #121212;
+  --surface-container: #181818;
+  --surface-high: #1f1f1f;
+  --surface-highest: #2a2a2a;
+  --on-surface: #ffffff;
+  --on-surface-variant: #b3b3b3;
+  --outline: #7c7c7c;
+  --outline-variant: #3e3e3e;
   --success: #9bd3a6;
   --error: #ffb4ab;
   --youtube: #ff4e45;
@@ -26,10 +26,12 @@
   --radius-m: 12px;
   --radius-l: 16px;
   --radius-xl: 20px;
-  --titlebar-h: 36px;
+  --titlebar-h: 64px;
+  --player-h: 80px;
+  --lib-w: 300px;
 
-  --font: 'Roboto', system-ui, sans-serif;
-  --font-display: 'Roboto Flex Variable', 'Roboto', system-ui, sans-serif;
+  --font: 'Poppins', 'Roboto', system-ui, sans-serif;
+  --font-display: 'Poppins', 'Roboto', system-ui, sans-serif;
 }
 
 * {
@@ -73,7 +75,7 @@ img {
 }
 
 .icon {
-  font-family: 'Material Symbols Outlined';
+  font-family: 'Material Symbols Rounded';
   font-weight: normal;
   font-style: normal;
   font-size: 22px;

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { hiRes } from '../lib/art'
 import { findArtistCard, type ArtistCard } from '../lib/canvas'
 import { openArtistByName } from '../lib/open'
@@ -11,7 +11,7 @@ import { useMenu } from './Menu'
 import { Thumb } from './Section'
 
 /** Panel derecho «Reproduciendo»: Canvas o portada, la canción, su artista y lo siguiente en la cola. */
-export function NowPanel() {
+export function NowPanel({ tabs }: { tabs?: ReactNode } = {}) {
   const queue = usePlayer((s) => s.queue)
   const index = usePlayer((s) => s.index)
   const canvas = useSettings((s) => s.canvas)
@@ -38,6 +38,7 @@ export function NowPanel() {
 
   return (
     <aside className="panel now-panel" aria-label="Reproduciendo">
+      {tabs}
       <header className="queue-head">
         <h2 className="now-panel-title">{track?.album || 'Reproduciendo'}</h2>
         <span className="grow" />

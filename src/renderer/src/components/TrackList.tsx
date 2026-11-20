@@ -9,14 +9,26 @@ interface Props {
   onPlay(index: number): void
   showAlbum?: boolean
   numbered?: boolean
+  /** Cabecera de tabla (#, Título, Álbum, duración), como en las playlists de Spotify. */
+  header?: boolean
 }
 
-export function TrackList({ tracks, onPlay, showAlbum = true, numbered = false }: Props) {
+export function TrackList({ tracks, onPlay, showAlbum = true, numbered = false, header = false }: Props) {
   const current = usePlayer((s) => s.queue[s.index] ?? null)
   const status = usePlayer((s) => s.status)
   const menu = useMenu()
   return (
     <>
+    {header && (
+      <div className={`track-head${showAlbum ? '' : ' no-album'}`} aria-hidden="true">
+        <span>#</span>
+        <span>Título</span>
+        {showAlbum && <span>Álbum</span>}
+        <span className="track-time">
+          <Icon name="schedule" size={18} />
+        </span>
+      </div>
+    )}
     <ol className={`tracklist${showAlbum ? '' : ' no-album'}`}>
       {tracks.map((track, i) => {
         const active =

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { dominantColor } from '../lib/palette'
 import { hiRes } from '../lib/art'
 import type { HomeResult, MusicSection } from '@shared/music'
 import { Card } from '../components/Card'
@@ -47,7 +48,8 @@ export function HomeScreen() {
   const youtube = accounts.youtube
   const navigate = useUi((s) => s.navigate)
   const [home, setHome] = useState<HomeResult | null>(null)
-  const [filter, setFilter] = useState<string | null>(null)
+  const [filter, setFilter] = useState<string | null>(() => useUi.getState().homeFilter)
+  const lastLink = useRef(youtube?.connectedAt)
   // Los filtros se guardan aparte para que la fila no desaparezca mientras carga otro.
   const [filters, setFilters] = useState<string[]>([])
   const [reload, setReload] = useState(0)
@@ -55,8 +57,18 @@ export function HomeScreen() {
 
   // Al vincular o desvincular el móvil los filtros cambian: se vuelve a «Todo».
   useEffect(() => {
+    if (lastLink.current === youtube?.connectedAt) return
+    lastLink.current = youtube?.connectedAt
     setFilter(null)
   }, [youtube?.connectedAt])
+
+  // Otro género elegido en Buscar con Inicio ya montado.
+  const pending = useUi((s) => s.homeFilter)
+  useEffect(() => {
+    if (!pending) return
+    setFilter(pending)
+    useUi.setState({ homeFilter: null })
+  }, [pending])
 
   useEffect(() => {
     setHome(null)
@@ -75,9 +87,21 @@ export function HomeScreen() {
   const sections = home?.ok ? home.sections : []
   const [quickSection, ...rows] = sections
   const showQuick = !!quickSection && quickSection.items.length >= 4
+  // El lavado de arriba toma el color de la primera portada, como las cabeceras de Spotify.
+  const washArt = sections[0]?.items.find((i) => i.thumbnail)?.thumbnail ?? null
+  const [wash, setWash] = useState<string | null>(null)
+  useEffect(() => {
+    if (!washArt) return
+    let alive = true
+    void dominantColor(washArt).then((c) => alive && setWash(c))
+    return () => {
+      alive = false
+    }
+  }, [washArt])
 
   return (
     <>
+      <div className="home-wash" aria-hidden="true" style={wash ? ({ '--wash': wash } as CSSProperties) : undefined} />
       <TopBar>
         {home?.ok && (
           <span className="home-src" title="De dónde sale el inicio">

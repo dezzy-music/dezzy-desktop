@@ -55,24 +55,26 @@ export function schemeFrom(seed: string, dark: boolean, pureBlack: boolean): Rec
   const c = (v: number) => Math.min(s, v)
   const n = Math.min(s * 0.35, 0.16)
   if (dark) {
-    const base = pureBlack ? 0 : 0.075
+    // Fondo casi negro y paneles grises apenas teñidos, como el tema por defecto.
+    const base = pureBlack ? 0 : 0.015
+    const n2 = Math.min(n, 0.06)
     return {
-      '--primary': hsl(h, c(0.95), 0.83),
-      '--on-primary': hsl(h, c(0.7), 0.22),
+      '--primary': hsl(h, c(0.85), 0.66),
+      '--on-primary': hsl(h, c(0.7), 0.1),
       '--primary-container': hsl(h, c(0.5), 0.32),
       '--on-primary-container': hsl(h, c(0.95), 0.92),
-      '--secondary-container': hsl(h, c(0.2), 0.3),
-      '--on-secondary-container': hsl(h, c(0.6), 0.92),
+      '--secondary-container': hsl(h, c(0.08), 0.17),
+      '--on-secondary-container': '#ffffff',
       '--tertiary': hsl(h + 50, c(0.55), 0.78),
-      '--surface': pureBlack ? '#000' : hsl(h, n, base),
-      '--surface-low': hsl(h, n, base + 0.03),
-      '--surface-container': hsl(h, n, base + 0.045),
-      '--surface-high': hsl(h, n, base + 0.08),
-      '--surface-highest': hsl(h, n, base + 0.115),
-      '--on-surface': hsl(h, n, 0.91),
-      '--on-surface-variant': hsl(h, n, 0.8),
-      '--outline': hsl(h, n * 0.7, 0.59),
-      '--outline-variant': hsl(h, n, 0.29),
+      '--surface': pureBlack ? '#000' : hsl(h, n2, base),
+      '--surface-low': hsl(h, n2, base + 0.055),
+      '--surface-container': hsl(h, n2, base + 0.08),
+      '--surface-high': hsl(h, n2, base + 0.105),
+      '--surface-highest': hsl(h, n2, base + 0.15),
+      '--on-surface': '#ffffff',
+      '--on-surface-variant': hsl(h, n2, 0.72),
+      '--outline': hsl(h, n2, 0.49),
+      '--outline-variant': hsl(h, n2, 0.24),
     }
   }
   return {

@@ -1,11 +1,10 @@
 import { SOCIAL_ENABLED } from '@shared/features'
 import { useEffect } from 'react'
-import { PlayerBar, Sidebar, TitleBar } from './components/Layout'
+import { AppBar, LibraryPanel, PlayerBar, TitleBar } from './components/Layout'
 import { ArtistScreen } from './screens/Artist'
 import { CollectionScreen } from './screens/Collection'
 import { NowPlaying } from './components/NowPlaying'
-import { QueuePanel } from './components/QueuePanel'
-import { NowPanel } from './components/NowPanel'
+import { SidePanel } from './components/SidePanel'
 import { HomeScreen } from './screens/Home'
 import { LibraryScreen } from './screens/Library'
 import { SearchScreen } from './screens/Search'
@@ -35,6 +34,7 @@ export function App() {
   const queueOpen = useUi((s) => s.queueOpen)
   const nowPanelOpen = useUi((s) => s.nowPanelOpen)
   const nowPlaying = useUi((s) => s.nowPlaying)
+  const libCollapsed = useUi((s) => s.libCollapsed)
 
   useEffect(() => init(), [init])
   const initTogether = useTogether((s) => s.init)
@@ -57,11 +57,11 @@ export function App() {
   }
 
   return (
-    <div className="app">
+    <div className={`app${libCollapsed ? ' lib-collapsed' : ''}`}>
       <DezzyBackdrop />
-      <TitleBar title={route === 'settings' ? 'Dezzy, Ajustes' : 'Dezzy'} />
+      <AppBar />
       <div className="app-body">
-        <Sidebar />
+        <LibraryPanel />
         <main className="panel main">
           {route === 'home' && <HomeScreen />}
           {route === 'search' && <SearchScreen />}
@@ -77,7 +77,7 @@ export function App() {
           {route === 'stats' && <StatsScreen />}
           {route === 'timemachine' && <TimeMachineScreen />}
         </main>
-        {queueOpen ? <QueuePanel /> : nowPanelOpen && <NowPanel />}
+        {(queueOpen || nowPanelOpen) && <SidePanel />}
       </div>
       <ConnectStrip />
       <PlayerBar />

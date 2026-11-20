@@ -9,16 +9,18 @@ import { AboutPanel, IntegrationsPanel, ShortcutsPanel, WindowsPanel } from './S
 
 type SectionId = SettingsSection
 
-const SECTIONS: { id: SectionId; label: string; icon: string; soon?: boolean }[] = [
-  { id: 'link', label: 'Móvil vinculado', icon: 'phonelink' },
-  { id: 'appearance', label: 'Apariencia', icon: 'palette' },
-  { id: 'player', label: 'Reproductor y audio', icon: 'tune' },
-  { id: 'downloads', label: 'Descargas', icon: 'download' },
-  { id: 'shortcuts', label: 'Atajos', icon: 'keyboard' },
-  { id: 'integrations', label: 'Integraciones', icon: 'extension' },
-  { id: 'windows', label: 'Windows', icon: 'desktop_windows' },
-  { id: 'about', label: 'Acerca de', icon: 'info' },
+const SECTIONS: { id: SectionId; label: string; icon: string; soon?: boolean; keys: string }[] = [
+  { id: 'link', label: 'Móvil vinculado', icon: 'phonelink', keys: 'cuenta vincular desvincular código qr sincronizar' },
+  { id: 'appearance', label: 'Apariencia', icon: 'palette', keys: 'tema oscuro claro dezzy style fondo cristal paleta color icono letras canvas desenfoque negro' },
+  { id: 'player', label: 'Reproductor y audio', icon: 'tune', keys: 'calidad audio salida normalizar volumen fundido crossfade videoclip' },
+  { id: 'downloads', label: 'Descargas', icon: 'download', keys: 'carpeta formato calidad espacio' },
+  { id: 'shortcuts', label: 'Atajos', icon: 'keyboard', keys: 'teclado teclas combinaciones' },
+  { id: 'integrations', label: 'Integraciones', icon: 'extension', keys: 'discord last.fm scrobble spotify youtube' },
+  { id: 'windows', label: 'Windows', icon: 'desktop_windows', keys: 'ventana inicio bandeja avisos notificaciones' },
+  { id: 'about', label: 'Acerca de', icon: 'info', keys: 'versión actualizar licencias' },
 ]
+
+const fold = (t: string) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
 
 const SYNCED = ['Tu inicio, tus mixes y tus recomendaciones', 'Tu biblioteca, tus playlists y tus me gusta']
 
@@ -107,12 +109,29 @@ export function SettingsScreen() {
     if (linkStatus === 'done') setRelinking(false)
   }, [linkStatus])
   const showPanel = !linked || relinking
+  const [find, setFind] = useState('')
+  const q = fold(find.trim())
+  const matches = q ? SECTIONS.filter((s) => fold(`${s.label} ${s.keys}`).includes(q)) : SECTIONS
 
   return (
     <div className="settings">
       <nav className="settings-nav" aria-label="Ajustes">
         <h1>Ajustes</h1>
-        {SECTIONS.map((s) => (
+        <label className="set-find">
+          <Icon name="search" size={20} />
+          <input
+            value={find}
+            onChange={(e) => setFind(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && matches[0]) setSection(matches[0].id)
+              if (e.key === 'Escape') setFind('')
+            }}
+            placeholder="Buscar ajustes"
+            aria-label="Buscar ajustes"
+          />
+        </label>
+        {matches.length === 0 && <small className="set-find-none">Nada con «{find}»</small>}
+        {matches.map((s) => (
           <button
             key={s.id}
             className={`nav-item${s.id === section ? ' active' : ''}`}

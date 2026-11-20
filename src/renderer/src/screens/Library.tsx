@@ -1,12 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react'
 import type { LibraryResult, MusicItem, Track } from '@shared/music'
 import type { DownloadsState, GenreShare, PlayCount } from '@shared/sections'
 import { Card } from '../components/Card'
 import { Icon } from '../components/Icon'
-import { TopBar } from '../components/Layout'
-import { StateBox, Tabs, Thumb, hueOf } from '../components/Section'
+import { StateBox, Thumb, hueOf } from '../components/Section'
 import { TrackList } from '../components/TrackList'
-import { openItem } from '../lib/open'
+import { openItem, playItem } from '../lib/open'
 import { isLinked, useAccounts } from '../store/accounts'
 import { usePlayer } from '../store/player'
 import { useUi } from '../store/ui'
@@ -19,7 +18,7 @@ type Sort = 'added' | 'name'
 type View = 'tabs' | 'top' | 'recent'
 
 const TABS: { id: Tab; label: string }[] = [
-  { id: 'playlists', label: 'Listas de reproducción' },
+  { id: 'playlists', label: 'Playlists' },
   { id: 'albums', label: 'Álbumes' },
   { id: 'artists', label: 'Artistas' },
   { id: 'songs', label: 'Canciones' },
@@ -27,6 +26,9 @@ const TABS: { id: Tab; label: string }[] = [
 ]
 
 const VIEW_KEY = 'dezzy.library.layout'
+
+/** Canciones de «Me gusta» para la tarjeta grande; se piden una vez por sesión. */
+let likedCache: { id: string; tracks: Track[] } | null = null
 
 function readLayout(): 'grid' | 'list' {
   try {
@@ -73,6 +75,8 @@ export function LibraryScreen() {
   const [sort, setSort] = useState<Sort>('added')
   const [layout, setLayout] = useState<'grid' | 'list'>(readLayout)
   const [view, setView] = useState<View>('tabs')
+  const [likedTracks, setLikedTracks] = useState<Track[]>([])
+  const [busyLiked, setBusyLiked] = useState(false)
 
   const load = useCallback(() => {
     setLibrary(null)
@@ -103,6 +107,39 @@ export function LibraryScreen() {
 
   const { items, error } = merge(library)
   const liked = items.find((i) => LIKED.has(i.id)) ?? null
+  const likedId = liked?.id ?? null
+
+  useEffect(() => {
+    if (!likedId) return
+    if (likedCache?.id === likedId) {
+      setLikedTracks(likedCache.tracks)
+      return
+    }
+    let alive = true
+    void window.dezzy.music
+      .collection('playlist', likedId)
+      .then((r) => {
+        if (!r.ok) return
+        likedCache = { id: likedId, tracks: r.tracks }
+        if (alive) setLikedTracks(r.tracks)
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [likedId])
+
+  const likedPreview = likedTracks.slice(0, 8)
+
+  async function playLiked() {
+    if (likedTracks.length) {
+      playTracks(likedTracks, 0, 'Me gusta')
+      return
+    }
+    if (!liked) return
+    setBusyLiked(true)
+    await playItem(liked).finally(() => setBusyLiked(false))
+  }
   const offline = useMemo(() => (downloads?.items ?? []).filter((d) => d.state === 'done').map((d) => d.track), [downloads])
   const songs = useMemo(() => dedupe([...offline, ...recent.map((p) => p.track), ...top.map((p) => p.track)]), [offline, recent, top])
 
@@ -131,8 +168,7 @@ export function LibraryScreen() {
     const tracks = list.map((p) => p.track)
     return (
       <>
-        <TopBar />
-        <div className="scroll">
+        <div className="scroll lib-a">
           <div className="sec-head">
             <button className="iconbtn" onClick={() => setView('tabs')} aria-label="Volver a la biblioteca">
               <Icon name="arrow_back" />
@@ -159,165 +195,192 @@ export function LibraryScreen() {
     )
   }
 
+  const showLinkBox = tab !== 'songs' && tab !== 'genres'
+  const grid = layout === 'grid'
+
   return (
-    <>
-      <TopBar />
-      <div className="scroll">
-        <div className="sec-head">
-          <h1>Biblioteca</h1>
-          <button className="btn outlined" onClick={() => useUi.getState().openPage('stats')}>
-            <Icon name="insights" /> Estadísticas
-          </button>
-          <button className="btn tonal" onClick={() => useUi.getState().openPlaylistDialog([])}>
-            <Icon name="add" /> Nueva playlist
-          </button>
-        </div>
-
-        <div className="lpills">
-          <button
-            className="lpill lp1"
-            onClick={() => (liked ? openItem(liked) : navigate('settings'))}
-            title={liked ? undefined : 'Vincula tu móvil para ver tus me gusta'}
-          >
-            <Icon name="favorite" filled />
-            <span>
-              Me gusta<small>{liked ? liked.subtitle || 'Tus canciones favoritas' : 'Vincula tu móvil'}</small>
-            </span>
-          </button>
-          <button className="lpill lp2" onClick={() => navigate('downloads')}>
-            <Icon name="offline_pin" />
-            <span>
-              Sin conexión<small>{offline.length} {offline.length === 1 ? 'canción' : 'canciones'}</small>
-            </span>
-          </button>
-          <button className="lpill lp3" onClick={() => setView('top')}>
-            <Icon name="trending_up" />
-            <span>
-              Mi top 50<small>Lo que más escuchas</small>
-            </span>
-          </button>
-          <button className="lpill lp4" onClick={() => setView('recent')}>
-            <Icon name="cached" />
-            <span>
-              En caché<small>Escuchadas hace poco</small>
-            </span>
-          </button>
-        </div>
-
-        <Tabs<Tab> tabs={TABS} value={tab} onChange={setTab} label="Biblioteca" />
-
+    <div className="scroll lib-a">
+      <header className="lib-head">
+        <h1>Tu biblioteca</h1>
+        <span className="grow" />
+        <button className="lib-tool" onClick={() => useUi.getState().openPage('stats')} title="Estadísticas">
+          <Icon name="insights" size={20} /> Estadísticas
+        </button>
+        <button className="lib-tool" onClick={() => useUi.getState().openPlaylistDialog([])} title="Nueva playlist">
+          <Icon name="add" size={20} /> Nueva playlist
+        </button>
         {tab !== 'genres' && (
-          <div className="lib-tools">
-            <button className="chip" onClick={() => setSort(sort === 'added' ? 'name' : 'added')} aria-label="Cambiar orden">
-              <Icon name="swap_vert" size={18} /> {sort === 'added' ? 'Fecha añadida' : 'Nombre'}
-            </button>
-            <span className="grow" />
-            {tab !== 'songs' && (
-              <>
-                <button className={`iconbtn${layout === 'grid' ? ' on' : ''}`} onClick={() => changeLayout('grid')} aria-label="Ver en cuadrícula" aria-pressed={layout === 'grid'}>
-                  <Icon name="grid_view" />
-                </button>
-                <button className={`iconbtn${layout === 'list' ? ' on' : ''}`} onClick={() => changeLayout('list')} aria-label="Ver en lista" aria-pressed={layout === 'list'}>
-                  <Icon name="view_list" />
-                </button>
-              </>
-            )}
-          </div>
+          <button className="lib-tool" onClick={() => setSort(sort === 'added' ? 'name' : 'added')} aria-label="Cambiar orden">
+            {sort === 'added' ? 'Recientes' : 'Alfabético'} <Icon name="swap_vert" size={20} />
+          </button>
         )}
-
-        {tab === 'songs' &&
-          (sortedSongs.length ? (
-            <TrackList tracks={sortedSongs} onPlay={(i) => playTracks(sortedSongs, i)} />
-          ) : (
-            <StateBox icon="music_note" title="Todavía no hay canciones">
-              Las que descargues o escuches en este ordenador aparecen aquí.
-            </StateBox>
-          ))}
-
-        {tab === 'genres' &&
-          (genres === null ? (
-            <div className="loading-line" aria-label="Cargando" />
-          ) : genres.length ? (
-            <div className="libgrid">
-              {genres.map((g) => (
-                <button
-                  key={g.genre}
-                  className="genre-tile"
-                  style={{ background: `linear-gradient(135deg, hsl(${hueOf(g.genre)} 45% 38%), hsl(${(hueOf(g.genre) + 40) % 360} 50% 18%))` }}
-                  onClick={() => {
-                    useUi.getState().setSearchQuery(g.genre)
-                    navigate('search')
-                  }}
-                >
-                  {g.genre}
-                  <small>{Math.round(g.share * 100)} % de lo que escuchas</small>
-                </button>
-              ))}
-            </div>
-          ) : (
-            <StateBox icon="category" title="Aún no sé tus géneros">
-              Escucha unas cuantas canciones y te los enseño.
-            </StateBox>
-          ))}
-
         {tab !== 'songs' && tab !== 'genres' && (
           <>
-            {!linked && (
-              <StateBox
-                icon="phonelink"
-                title="Vincula tu móvil para ver tu biblioteca"
-                action={
-                  <button className="btn filled" onClick={() => navigate('settings')}>
-                    Vincular
-                  </button>
-                }
-              >
-                Tus playlists, tus álbumes y tus artistas llegan desde Dezzy en el móvil.
-              </StateBox>
-            )}
-            {linked && library === null && <div className="loading-line" aria-label="Cargando" />}
-            {linked && library && !library.ok && (
-              <StateBox icon="cloud_off" title="No he podido cargar tu biblioteca" action={<button className="btn tonal" onClick={load}>Reintentar</button>}>
-                {library.message}
-              </StateBox>
-            )}
-            {linked && error && (
-              <div className="banner">
-                <Icon name="error" />
-                <span>Falta una parte de tu biblioteca. {error}</span>
-                <button className="btn tonal" onClick={load}>
-                  Reintentar
-                </button>
-              </div>
-            )}
-            {linked && library?.ok && byTab.length === 0 && (
-              <StateBox icon="library_music" title="Nada por aquí">
-                Guarda {tab === 'albums' ? 'álbumes' : tab === 'artists' ? 'artistas' : 'playlists'} en el móvil y aparecerán aquí.
-              </StateBox>
-            )}
-            {byTab.length > 0 &&
-              (layout === 'grid' ? (
-                <div className="libgrid">
-                  {byTab.map((item) => (
-                    <Card key={item.id} item={item} icon={LIKED.has(item.id) ? 'favorite' : tab === 'artists' ? 'person' : 'queue_music'} />
-                  ))}
-                </div>
-              ) : (
-                <div>
-                  {byTab.map((item) => (
-                    <button key={item.id} className="lib-row" onClick={() => openItem(item)}>
-                      <Thumb src={item.thumbnail} icon={tab === 'artists' ? 'person' : 'queue_music'} round={item.type === 'artist'} />
-                      <span className="grow">
-                        <b>{item.title}</b>
-                        <small>{item.subtitle}</small>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              ))}
+            <button className={`lib-icon${grid ? ' on' : ''}`} onClick={() => changeLayout('grid')} aria-label="Ver en cuadrícula" aria-pressed={grid} title="Cuadrícula">
+              <Icon name="grid_view" size={22} />
+            </button>
+            <button className={`lib-icon${!grid ? ' on' : ''}`} onClick={() => changeLayout('list')} aria-label="Ver en lista" aria-pressed={!grid} title="Lista">
+              <Icon name="view_list" size={22} />
+            </button>
           </>
         )}
+      </header>
+
+      <div className="lib-chips" role="tablist" aria-label="Biblioteca">
+        {TABS.map((t) => (
+          <button key={t.id} role="tab" aria-selected={tab === t.id} className={`chip${tab === t.id ? ' on' : ''}`} onClick={() => setTab(t.id)}>
+            {t.label}
+          </button>
+        ))}
       </div>
-    </>
+
+      {tab === 'playlists' && (
+        <div className={grid ? 'libgrid lib-shortcuts' : 'lib-shortcuts list'}>
+          <div className="lib-liked">
+            <button
+              className="lib-liked-open"
+              onClick={() => (liked ? openItem(liked) : navigate('settings'))}
+              title={liked ? 'Abrir Me gusta' : 'Vincula tu móvil para ver tus me gusta'}
+            >
+              <span className="lib-liked-songs">
+                {likedPreview.length
+                  ? likedPreview.map((t, i) => (
+                      <span key={`${t.title}-${i}`}>
+                        {t.artists} · <b>{t.title}</b>
+                      </span>
+                    ))
+                  : liked
+                    ? 'Tus canciones favoritas, en un solo sitio.'
+                    : 'Vincula tu móvil y aquí tendrás tus canciones favoritas.'}
+              </span>
+              <b className="lib-liked-title">Me gusta</b>
+              <small>{liked ? liked.subtitle || 'Tus canciones favoritas' : 'Vincula tu móvil'}</small>
+            </button>
+            {liked && (
+              <button className="coll-play lib-liked-play" aria-label="Reproducir Me gusta" title="Reproducir" disabled={busyLiked} onClick={() => void playLiked()}>
+                {busyLiked ? <span className="spinner" /> : <Icon name="play_arrow" filled size={30} />}
+              </button>
+            )}
+          </div>
+          <Shortcut icon="download_done" cls="s-dl" title="Descargas" sub={`${offline.length} ${offline.length === 1 ? 'canción' : 'canciones'}`} onClick={() => navigate('downloads')} />
+          <Shortcut icon="trending_up" cls="s-top" title="Mi top 50" sub="Lo que más escuchas" onClick={() => setView('top')} />
+          <Shortcut icon="history" cls="s-recent" title="En caché" sub="Escuchadas hace poco" onClick={() => setView('recent')} />
+          {/* En cuadrícula, las playlists siguen en la misma rejilla que los accesos. */}
+          {grid &&
+            byTab
+              .filter((item) => !LIKED.has(item.id))
+              .map((item) => <Card key={item.id} item={item} icon="queue_music" />)}
+        </div>
+      )}
+
+      {tab === 'songs' &&
+        (sortedSongs.length ? (
+          <TrackList tracks={sortedSongs} header onPlay={(i) => playTracks(sortedSongs, i)} />
+        ) : (
+          <StateBox icon="music_note" title="Todavía no hay canciones">
+            Las que descargues o escuches en este ordenador aparecen aquí.
+          </StateBox>
+        ))}
+
+      {tab === 'genres' &&
+        (genres === null ? (
+          <div className="loading-line" aria-label="Cargando" />
+        ) : genres.length ? (
+          <div className="explore-grid">
+            {genres.map((g) => (
+              <button
+                key={g.genre}
+                className="explore-tile"
+                style={{ '--h': hueOf(g.genre) } as CSSProperties}
+                onClick={() => {
+                  useUi.getState().setSearchQuery(g.genre)
+                  useUi.getState().openPage('search')
+                }}
+              >
+                <span>
+                  {g.genre}
+                  <small className="lib-genre-share">{Math.round(g.share * 100)} % de lo que escuchas</small>
+                </span>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <StateBox icon="category" title="Aún no sé tus géneros">
+            Escucha unas cuantas canciones y te los enseño.
+          </StateBox>
+        ))}
+
+      {showLinkBox && (
+        <>
+          {!linked && (
+            <StateBox
+              icon="phonelink"
+              title="Vincula tu móvil para ver tu biblioteca"
+              action={
+                <button className="btn filled" onClick={() => navigate('settings')}>
+                  Vincular
+                </button>
+              }
+            >
+              Tus playlists, tus álbumes y tus artistas llegan desde Dezzy en el móvil.
+            </StateBox>
+          )}
+          {linked && library === null && <div className="loading-line" aria-label="Cargando" />}
+          {linked && library && !library.ok && (
+            <StateBox icon="cloud_off" title="No he podido cargar tu biblioteca" action={<button className="btn tonal" onClick={load}>Reintentar</button>}>
+              {library.message}
+            </StateBox>
+          )}
+          {linked && error && (
+            <div className="banner">
+              <Icon name="error" />
+              <span>Falta una parte de tu biblioteca. {error}</span>
+              <button className="btn tonal" onClick={load}>
+                Reintentar
+              </button>
+            </div>
+          )}
+          {linked && library?.ok && byTab.length === 0 && (
+            <StateBox icon="library_music" title="Nada por aquí">
+              Guarda {tab === 'albums' ? 'álbumes' : tab === 'artists' ? 'artistas' : 'playlists'} en el móvil y aparecerán aquí.
+            </StateBox>
+          )}
+          {byTab.length > 0 &&
+            (grid ? (
+              tab !== 'playlists' && <div className="libgrid lib-cards">
+                {byTab
+                  .filter((item) => !LIKED.has(item.id))
+                  .map((item) => (
+                    <Card key={item.id} item={item} icon={tab === 'artists' ? 'person' : 'queue_music'} />
+                  ))}
+              </div>
+            ) : (
+              <div className="lib-list">
+                {byTab.map((item) => (
+                  <button key={item.id} className="lib-row" onClick={() => openItem(item)}>
+                    <Thumb src={item.thumbnail} icon={LIKED.has(item.id) ? 'favorite' : tab === 'artists' ? 'person' : 'queue_music'} round={item.type === 'artist'} />
+                    <span className="grow">
+                      <b>{item.title}</b>
+                      <small>{item.subtitle}</small>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ))}
+        </>
+      )}
+    </div>
+  )
+}
+
+function Shortcut({ icon, cls, title, sub, onClick }: { icon: string; cls: string; title: string; sub: string; onClick(): void }) {
+  return (
+    <button className={`card lib-shortcut ${cls}`} onClick={onClick}>
+      <span className="card-cover">
+        <Icon name={icon} filled size={56} />
+      </span>
+      <b>{title}</b>
+      <small>{sub}</small>
+    </button>
   )
 }

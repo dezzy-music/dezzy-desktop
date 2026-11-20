@@ -41,6 +41,15 @@ interface Place {
 
 const ONBOARDING_KEY = 'dezzy.onboarding.done'
 const NOW_PANEL_KEY = 'dezzy.nowPanel'
+const LIB_KEY = 'dezzy.libCollapsed'
+
+function readLibCollapsed(): boolean {
+  try {
+    return localStorage.getItem(LIB_KEY) === '1'
+  } catch {
+    return false
+  }
+}
 
 function readNowPanel(): boolean {
   try {
@@ -65,6 +74,8 @@ interface UiStore {
   /** Pantallas de detalle abiertas una encima de otra (artista → álbum…), para «Atrás». */
   stack: Place[]
   searchQuery: string
+  /** Filtro de ánimo con el que se abre Inicio (viene de «Explorar todo» en Buscar). */
+  homeFilter: string | null
   onboardingDone: boolean
   /** País que el Mapa musical abre seleccionado (viene de Rankings). */
   mapFocus: string | null
@@ -73,6 +84,8 @@ interface UiStore {
   nowPanelOpen: boolean
   /** Reproduciendo a pantalla completa. */
   nowPlaying: boolean
+  /** «Tu biblioteca» plegada a una columna de portadas. */
+  libCollapsed: boolean
   /** Apartado de Ajustes que se abre la próxima vez. */
   settingsSection: SettingsSection | null
   /** Diálogo «Nueva playlist» / «Añadir a playlist» abierto con estas canciones. */
@@ -91,10 +104,12 @@ interface UiStore {
   openArtist(artist: OpenArtist): void
   back(): void
   setSearchQuery(query: string): void
+  exploreGenre(name: string): void
   finishOnboarding(): void
   toggleQueue(open?: boolean): void
   toggleNowPanel(open?: boolean): void
   setNowPlaying(open: boolean): void
+  toggleLibrary(): void
 }
 
 const here = (s: UiStore): Place => ({ route: s.route, collection: s.collection, artist: s.artist })
@@ -105,11 +120,13 @@ export const useUi = create<UiStore>((set) => ({
   artist: null,
   stack: [],
   searchQuery: '',
+  homeFilter: null,
   onboardingDone: readOnboarding(),
   mapFocus: null,
   queueOpen: false,
   nowPanelOpen: readNowPanel(),
   nowPlaying: false,
+  libCollapsed: readLibCollapsed(),
   settingsSection: null,
   playlistDialog: null,
   toast: null,
@@ -152,6 +169,9 @@ export const useUi = create<UiStore>((set) => ({
   setSearchQuery(searchQuery) {
     set({ searchQuery })
   },
+  exploreGenre(name) {
+    set({ homeFilter: name, route: 'home', stack: [], nowPlaying: false })
+  },
   finishOnboarding() {
     try {
       localStorage.setItem(ONBOARDING_KEY, '1')
@@ -176,5 +196,16 @@ export const useUi = create<UiStore>((set) => ({
   },
   setNowPlaying(nowPlaying) {
     set({ nowPlaying })
+  },
+  toggleLibrary() {
+    set((s) => {
+      const libCollapsed = !s.libCollapsed
+      try {
+        localStorage.setItem(LIB_KEY, libCollapsed ? '1' : '0')
+      } catch {
+        // Sin almacenamiento: dura hasta cerrar la app.
+      }
+      return { libCollapsed }
+    })
   },
 }))

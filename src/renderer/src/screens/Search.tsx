@@ -1,22 +1,174 @@
-import { useEffect, useRef, useState } from 'react'
-import type { MusicItem, SearchResult } from '@shared/music'
+import { useEffect, useState, type CSSProperties } from 'react'
+import type { MusicItem, SearchResult, Track } from '@shared/music'
 import { Card } from '../components/Card'
 import { Icon } from '../components/Icon'
+import { hueOf } from '../components/Section'
 import { TrackList } from '../components/TrackList'
+import { hiRes } from '../lib/art'
+import { openItem, playItem } from '../lib/open'
 import { usePlayer } from '../store/player'
 import { useUi } from '../store/ui'
 
-function Shelf({ title, items }: { title: string; items: MusicItem[] }) {
+type Kind = 'all' | 'songs' | 'artists' | 'albums' | 'playlists'
+const KINDS: { id: Kind; label: string }[] = [
+  { id: 'all', label: 'Todo' },
+  { id: 'songs', label: 'Canciones' },
+  { id: 'artists', label: 'Artistas' },
+  { id: 'albums', label: 'Álbumes' },
+  { id: 'playlists', label: 'Playlists' },
+]
+
+/** Géneros de reserva si YouTube Music no da sus filtros de ánimo (sin cuenta o sin red). */
+const FALLBACK_GENRES = ['Pop', 'Urbano latino', 'Rock', 'Relax', 'Para entrenar', 'Fiesta', 'Concentración', 'Romance', 'Hip-hop', 'Electrónica']
+
+function Shelf({ title, items, onMore }: { title: string; items: MusicItem[]; onMore?: () => void }) {
   if (!items.length) return null
   return (
     <section className="shelf" aria-label={title}>
-      <div className="shelf-head">
+      <div className="shelf-head row">
         <h2>{title}</h2>
+        {onMore && (
+          <button className="search-more" onClick={onMore}>
+            Mostrar todo
+          </button>
+        )}
       </div>
       <div className="cards">
         {items.map((item) => (
-          <Card key={item.id} item={item} />
+          <Card key={item.id} item={item} icon={item.type === 'artist' ? 'person' : 'album'} />
         ))}
+      </div>
+    </section>
+  )
+}
+
+const norm = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .trim()
+
+type Best = { kind: 'item'; item: MusicItem } | { kind: 'song'; track: Track }
+
+/** «Mejor resultado»: el artista si su nombre es lo buscado; si no, la canción que empieza igual; si no, lo primero que haya. */
+function bestOf(query: string, r: Extract<SearchResult, { ok: true }>): Best | null {
+  const q = norm(query)
+  const artist = r.artists.find((a) => norm(a.title) === q)
+  if (artist) return { kind: 'item', item: artist }
+  const song = r.songs.find((s) => norm(s.title).startsWith(q))
+  if (song) return { kind: 'song', track: song }
+  if (r.artists[0]) return { kind: 'item', item: r.artists[0] }
+  if (r.songs[0]) return { kind: 'song', track: r.songs[0] }
+  const other = r.albums[0] ?? r.playlists[0]
+  return other ? { kind: 'item', item: other } : null
+}
+
+const TYPE: Record<MusicItem['type'], string> = { song: 'Canción', video: 'Vídeo', album: 'Álbum', playlist: 'Playlist', artist: 'Artista', other: '' }
+
+function BestCard({ best }: { best: Best }) {
+  const playTracks = usePlayer((s) => s.playTracks)
+  const playRadio = usePlayer((s) => s.playRadio)
+  const [busy, setBusy] = useState(false)
+  const title = best.kind === 'song' ? best.track.title : best.item.title
+  const thumb = best.kind === 'song' ? best.track.thumbnail : best.item.thumbnail
+  const round = best.kind === 'item' && best.item.type === 'artist'
+  const label = best.kind === 'song' ? 'Canción' : TYPE[best.item.type]
+  const sub = best.kind === 'song' ? best.track.artists : best.item.type === 'artist' ? '' : best.item.subtitle
+  return (
+    <div className="search-best">
+      <button className="search-best-open" onClick={() => (best.kind === 'song' ? playTracks([best.track], 0) : openItem(best.item))}>
+        <span className={`search-best-art${round ? ' round' : ''}`}>
+          {thumb ? <img src={hiRes(thumb, 240)} alt="" referrerPolicy="no-referrer" /> : <Icon name={round ? 'person' : 'music_note'} size={44} />}
+        </span>
+        <b>{title}</b>
+        <span className="search-best-meta">
+          {sub && <span>{sub}</span>}
+          <span className="pill">{label}</span>
+        </span>
+      </button>
+      <button
+        className="coll-play search-best-play"
+        aria-label={`Reproducir ${title}`}
+        title="Reproducir"
+        disabled={busy}
+        onClick={() => {
+          if (best.kind === 'song') {
+            playRadio(best.track)
+            return
+          }
+          setBusy(true)
+          void playItem(best.item).finally(() => setBusy(false))
+        }}
+      >
+        {busy ? <span className="spinner" /> : <Icon name="play_arrow" filled size={32} />}
+      </button>
+    </div>
+  )
+}
+
+let genreCache: string[] | null = null
+
+/** «Explorar todo»: géneros y estados de ánimo como tarjetas de color con una portada inclinada. */
+function Explore() {
+  const exploreGenre = useUi((s) => s.exploreGenre)
+  const setQuery = useUi((s) => s.setSearchQuery)
+  const [genres, setGenres] = useState<string[] | null>(genreCache)
+  const [covers, setCovers] = useState<string[]>([])
+
+  useEffect(() => {
+    let alive = true
+    if (!genreCache) {
+      void window.dezzy.music
+        .home(null)
+        .then((r) => {
+          genreCache = r.ok && r.filters.length ? r.filters : null
+          if (alive) setGenres(genreCache ?? [])
+        })
+        .catch(() => alive && setGenres([]))
+    }
+    void window.dezzy.history
+      .recent(40)
+      .then((list) => {
+        if (!alive) return
+        const seen = new Set<string>()
+        const out: string[] = []
+        for (const p of list) {
+          const t = p.track.thumbnail
+          if (t && !seen.has(t)) {
+            seen.add(t)
+            out.push(t)
+          }
+        }
+        setCovers(out)
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  const fromYt = !!genres?.length
+  const list = fromYt ? (genres ?? []) : FALLBACK_GENRES
+  return (
+    <section className="shelf" aria-label="Explorar todo">
+      <div className="shelf-head">
+        <h2>Explorar todo</h2>
+      </div>
+      <div className="explore-grid">
+        {genres === null
+          ? Array.from({ length: 10 }, (_, k) => <span key={k} className="explore-tile skeleton" aria-hidden="true" />)
+          : list.map((name, i) => (
+              <button
+                key={name}
+                className="explore-tile"
+                style={{ '--h': hueOf(name) } as CSSProperties}
+                onClick={() => (fromYt ? exploreGenre(name) : setQuery(name))}
+              >
+                <span>{name}</span>
+                {covers.length > 0 && <img src={hiRes(covers[i % covers.length], 160)} alt="" loading="lazy" referrerPolicy="no-referrer" />}
+              </button>
+            ))}
       </div>
     </section>
   )
@@ -24,21 +176,17 @@ function Shelf({ title, items }: { title: string; items: MusicItem[] }) {
 
 export function SearchScreen() {
   const query = useUi((s) => s.searchQuery)
-  const setQuery = useUi((s) => s.setSearchQuery)
   const playTracks = usePlayer((s) => s.playTracks)
   const [result, setResult] = useState<SearchResult | null>(null)
   const [loading, setLoading] = useState(false)
-  const input = useRef<HTMLInputElement>(null)
-
-  useEffect(() => {
-    input.current?.focus()
-  }, [])
+  const [kind, setKind] = useState<Kind>('all')
 
   useEffect(() => {
     const q = query.trim()
     if (!q) {
       setResult(null)
       setLoading(false)
+      setKind('all')
       return
     }
     setLoading(true)
@@ -56,68 +204,87 @@ export function SearchScreen() {
     }
   }, [query])
 
-  const nothing =
-    result?.ok && !result.songs.length && !result.albums.length && !result.artists.length && !result.playlists.length
+  const q = query.trim()
+  const ok = q && result?.ok ? result : null
+  const nothing = ok && !ok.songs.length && !ok.albums.length && !ok.artists.length && !ok.playlists.length
+  const best = ok ? bestOf(q, ok) : null
+  const kindEmpty = ok && kind !== 'all' && !(kind === 'songs' ? ok.songs : ok[kind]).length
 
   return (
-    <>
-      <div className="topbar">
-        <label className="search-field search-input">
-          <Icon name="search" />
-          <input
-            ref={input}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Canciones, artistas, álbumes…"
-            aria-label="Buscar canciones, artistas y álbumes"
-            spellCheck={false}
-          />
-          {query && (
-            <button className="icon-btn" onClick={() => setQuery('')} aria-label="Borrar búsqueda">
-              <Icon name="close" size={20} />
+    <div className="scroll search-a">
+      {!q && <Explore />}
+      {q && (
+        <div className="search-chips" role="tablist" aria-label="Tipo de resultado">
+          {KINDS.map((k) => (
+            <button key={k.id} role="tab" aria-selected={kind === k.id} className={`chip${kind === k.id ? ' on' : ''}`} onClick={() => setKind(k.id)}>
+              {k.label}
             </button>
-          )}
-        </label>
-      </div>
-      <div className="scroll">
-        {!query.trim() && (
-          <div className="empty">
-            <Icon name="manage_search" size={40} />
-            <b>Busca cualquier canción</b>
-            <span>Escribe el nombre de una canción, un artista o un álbum.</span>
-          </div>
-        )}
-        {loading && !result && <div className="loading-line" aria-label="Buscando" />}
-        {result && !result.ok && (
-          <div className="empty">
-            <Icon name="cloud_off" size={40} />
-            <b>La búsqueda falló</b>
-            <span>{result.message}</span>
-          </div>
-        )}
-        {result?.ok && (
-          <div className={loading ? 'dim' : undefined}>
-            {result.songs.length > 0 && (
-              <section className="shelf" aria-label="Canciones">
-                <div className="shelf-head">
-                  <h2>Canciones</h2>
+          ))}
+        </div>
+      )}
+      {q && loading && !result && <div className="loading-line" aria-label="Buscando" />}
+      {q && result && !result.ok && (
+        <div className="empty">
+          <Icon name="cloud_off" size={40} />
+          <b>La búsqueda falló</b>
+          <span>{result.message}</span>
+        </div>
+      )}
+      {ok && (
+        <div className={loading ? 'dim' : undefined}>
+          {kind === 'all' && (
+            <>
+              {(best || ok.songs.length > 0) && (
+                <div className="search-top">
+                  {best && (
+                    <section aria-label="Mejor resultado">
+                      <div className="shelf-head">
+                        <h2>Mejor resultado</h2>
+                      </div>
+                      <BestCard best={best} />
+                    </section>
+                  )}
+                  {ok.songs.length > 0 && (
+                    <section aria-label="Canciones">
+                      <div className="shelf-head row">
+                        <h2>Canciones</h2>
+                        {ok.songs.length > 4 && (
+                          <button className="search-more" onClick={() => setKind('songs')}>
+                            Mostrar todo
+                          </button>
+                        )}
+                      </div>
+                      <TrackList tracks={ok.songs.slice(0, 4)} showAlbum={false} onPlay={(i) => playTracks(ok.songs, i)} />
+                    </section>
+                  )}
                 </div>
-                <TrackList tracks={result.songs} onPlay={(i) => playTracks(result.songs, i)} />
-              </section>
-            )}
-            <Shelf title="Artistas" items={result.artists} />
-            <Shelf title="Álbumes" items={result.albums} />
-            <Shelf title="Playlists" items={result.playlists} />
-            {nothing && (
-              <div className="empty">
-                <Icon name="search_off" size={40} />
-                <b>Sin resultados</b>
-                <span>Prueba con otras palabras.</span>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-    </>
+              )}
+              <Shelf title="Artistas" items={ok.artists} onMore={ok.artists.length > 6 ? () => setKind('artists') : undefined} />
+              <Shelf title="Álbumes" items={ok.albums} onMore={ok.albums.length > 6 ? () => setKind('albums') : undefined} />
+              <Shelf title="Playlists" items={ok.playlists} onMore={ok.playlists.length > 6 ? () => setKind('playlists') : undefined} />
+            </>
+          )}
+          {kind === 'songs' && ok.songs.length > 0 && (
+            <section className="shelf" aria-label="Canciones">
+              <TrackList tracks={ok.songs} header onPlay={(i) => playTracks(ok.songs, i)} />
+            </section>
+          )}
+          {(kind === 'artists' || kind === 'albums' || kind === 'playlists') && (
+            <div className="libgrid search-grid">
+              {ok[kind].map((item) => (
+                <Card key={item.id} item={item} icon={item.type === 'artist' ? 'person' : 'album'} />
+              ))}
+            </div>
+          )}
+          {(nothing || kindEmpty) && (
+            <div className="empty">
+              <Icon name="search_off" size={40} />
+              <b>Sin resultados</b>
+              <span>Prueba con otras palabras.</span>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   )
 }

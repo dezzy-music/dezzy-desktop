@@ -28,8 +28,8 @@ import * as integrations from './integrations'
 import * as updates from './updates'
 import type { DesktopCommand } from '@shared/desktop'
 
-const SURFACE = '#1A1112'
-const ON_SURFACE_VARIANT = '#D7C1C2'
+const SURFACE = '#000000'
+const ON_SURFACE_VARIANT = '#B3B3B3'
 
 let mainWindow: BrowserWindow | null = null
 
@@ -45,8 +45,8 @@ function createMainWindow(): void {
     backgroundColor: SURFACE,
     titleBarStyle: 'hidden',
     ...(process.platform === 'darwin'
-      ? { trafficLightPosition: { x: 14, y: 12 } }
-      : { titleBarOverlay: { color: SURFACE, symbolColor: ON_SURFACE_VARIANT, height: 36 } }),
+      ? { trafficLightPosition: { x: 16, y: 24 } }
+      : { titleBarOverlay: { color: SURFACE, symbolColor: ON_SURFACE_VARIANT, height: 64 } }),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: true,

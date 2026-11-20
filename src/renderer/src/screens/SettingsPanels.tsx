@@ -206,6 +206,13 @@ function DezzyStyleRows() {
   )
 }
 
+const THEMES: [Settings['theme'], string][] = [
+  ['dark', 'Oscuro'],
+  ['light', 'Claro'],
+  ['system', 'Como Windows'],
+  ['dezzy', 'Dezzy Style'],
+]
+
 export function AppearancePanel() {
   const s = useSettings()
   const [allPalettes, setAllPalettes] = useState(false)
@@ -218,9 +225,28 @@ export function AppearancePanel() {
         <p className="hint">Los cambios se aplican al momento y sólo en este ordenador.</p>
 
         <h3 className="set-group">Tema</h3>
-        <Row title="Tema" sub="«Sistema» usa el de Windows. Dezzy Style pone tu imagen o video detrás de paneles de cristal.">
-          <Segmented k="theme" label="Tema" options={[['system', 'Sistema'], ['light', 'Claro'], ['dark', 'Oscuro'], ['dezzy', 'Dezzy Style']]} />
-        </Row>
+        <div className="set-row column">
+          <div className="set-text">
+            <b>Tema</b>
+            <small>«Como Windows» sigue al sistema. Dezzy Style pone tu imagen o video detrás de paneles de cristal.</small>
+          </div>
+          <div className="theme-picks" role="radiogroup" aria-label="Tema">
+            {THEMES.map(([v, label]) => (
+              <button key={v} role="radio" aria-checked={s.theme === v} className={`theme-pick${s.theme === v ? ' on' : ''}`} onClick={() => s.set('theme', v)}>
+                <span className={`theme-mini ${v}`} aria-hidden="true">
+                  {v === 'dezzy' && s.dzBg && s.dzBgKind === 'image' && <img src={s.dzBg} alt="" />}
+                  <i />
+                  <i />
+                  <i />
+                </span>
+                <span className="theme-pick-label">
+                  {s.theme === v && <Icon name="check_circle" filled size={16} />}
+                  {label}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
         {s.theme === 'dezzy' && <DezzyStyleRows />}
         <Switch k="pureBlack" title="Negro puro" sub="Fondos negros, ideal para pantallas OLED" disabled={s.theme === 'light' || s.theme === 'dezzy'} />
         <Switch k="dynamicColor" title="Activar el tema dinámico" sub="Los colores de la app siguen a la portada de lo que suena" />

@@ -394,7 +394,7 @@ function activeLine(lines: LyricLine[], t: number): number {
   return ans
 }
 
-function Lyrics({ track, onLines, onShare }: { track: Track; onLines(lines: LyricLine[] | null): void; onShare(): void }) {
+export function Lyrics({ track, onLines, onShare }: { track: Track; onLines(lines: LyricLine[] | null): void; onShare(): void }) {
   const lang = useSettings((s) => s.translateLang)
   const setSetting = useSettings((s) => s.set)
   const [langOpen, setLangOpen] = useState(false)
