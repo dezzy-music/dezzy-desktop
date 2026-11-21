@@ -4,7 +4,7 @@
   "version": "0.2.0",
   "description": "Dezzy para escritorio: YouTube Music, letras y Spotify en el ordenador",
   "author": "Dezzy",
-  "license": "GPL-3.0-only",
+  "license": "SEE LICENSE IN LICENSE.md",
   "private": true,
   "main": "./out/main/index.js",
   "scripts": {

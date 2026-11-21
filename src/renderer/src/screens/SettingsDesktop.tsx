@@ -427,7 +427,7 @@ const URL_GITHUB = 'https://github.com/dezzy-music'
 const URL_INSTAGRAM = 'https://www.instagram.com/dezzy_9n9_/'
 const URL_FACEBOOK = 'https://www.facebook.com/share/18nog3EfkG/'
 const URL_WEBSITE = 'https://dezzy.space'
-const URL_LICENSE = 'https://github.com/dezzy-music/Dezzy/blob/master/LICENSE'
+const URL_LICENSE = 'https://polyformproject.org/licenses/strict/1.0.0'
 const CONTRIBUTORS = [{ name: 'dani36652', role: 'Contribuidor', avatar: 'https://github.com/dani36652.png', url: 'https://github.com/dani36652' }]
 
 const link = (url: string) => () => void window.dezzy.openExternal(url)
@@ -496,7 +496,7 @@ function AboutBoard({ info }: { info: AboutInfo }) {
           DEZZY<span>*</span>
         </h1>
         <p className="bx-mono">* OBSESSION WAS ALWAYS THE KEY.</p>
-        <span className="bx-sticker bx-mono">GPL-3.0 ✕ GRATIS</span>
+        <span className="bx-sticker bx-mono">GRATIS ✕ OFICIAL</span>
       </section>
 
       <div className="bx-row">
@@ -579,7 +579,7 @@ function AboutBoard({ info }: { info: AboutInfo }) {
         <Icon name="description" size={26} />
         <span className="grow">
           <span className="bx-label">LICENCIA</span>
-          <b className="bx-mid">GNU GPL v3.0</b>
+          <b className="bx-mid">POLYFORM STRICT 1.0</b>
         </span>
         <span className="bx-chip dark">VER LICENCIA</span>
       </button>
@@ -645,7 +645,7 @@ export function AboutPanel() {
           ))}
         </div>
       )}
-      <Item id="licenses" title="Licencias de código abierto" sub="Dezzy es software libre (GPL 3.0)" />
+      <Item id="licenses" title="Licencias de terceros" sub="Dezzy usa PolyForm Strict 1.0.0; estas librerías tienen la suya" />
       {open === 'licenses' && (
         <div className="about-panel">
           <ul className="about-licenses">
