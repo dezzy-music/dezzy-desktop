@@ -64,13 +64,38 @@ function getWindow(): Promise<BrowserWindow> {
   current.on('unresponsive', () => discardWindow(current))
   current.on('closed', () => forget(current))
   // Documento vacío con origen youtube.com, como hace NewPipe con su WebView.
-  ready = current
+  // Ojo: con la ventana oculta, Chromium (Electron 45 en Windows 11 reciente) carga el documento
+  // pero nunca emite «did-finish-load», así que la promesa de loadURL no se cumplía jamás y
+  // ninguna canción llegaba a sonar. Se da por lista en cuanto el documento ya tiene el origen
+  // de YouTube, sin esperar a ese evento.
+  let loaded = false
+  const load = current
     .loadURL('data:text/html,<!doctype html><html><head><title>bg</title></head><body></body></html>', {
       baseURLForDataURL: 'https://www.youtube.com/',
     })
-    .then(() => current)
+    .then(() => {
+      loaded = true
+    })
+  // Un fallo tardío de loadURL (con la ventana ya funcionando) no importa.
+  load.catch(() => undefined)
+  ready = Promise.race([load, waitForDocument(current, () => loaded)]).then(() => current)
   ready.catch(() => discardWindow(current))
   return ready
+}
+
+/** Espera a que el documento de la ventana tenga ya el origen de YouTube (o a que cargue). */
+async function waitForDocument(target: BrowserWindow, loaded: () => boolean): Promise<void> {
+  const deadline = Date.now() + TIMEOUT_MS
+  while (!loaded() && Date.now() < deadline) {
+    if (target.isDestroyed()) throw new Error('BotGuard cerrado')
+    const origin = await Promise.race([
+      target.webContents.executeJavaScript('location.origin').catch(() => null),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 1000)),
+    ])
+    if (origin === 'https://www.youtube.com') return
+    await new Promise((resolve) => setTimeout(resolve, 150))
+  }
+  if (!loaded()) throw new Error('BotGuard: la ventana no cargó')
 }
 
 /** El minter vive dentro de la ventana: al perderla, se pierde también. */
