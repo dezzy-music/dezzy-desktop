@@ -409,15 +409,48 @@ export function registerMediaScheme(): void {
   ])
 }
 
-/** Pide a YouTube con plazo para las cabeceras; el cuerpo (la canción) tarda lo que haga falta. */
+/**
+ * Pide a YouTube con plazo para las cabeceras; el cuerpo (la canción) tarda lo que haga falta.
+ *
+ * Ojo: en `net.fetch`, cancelar el cuerpo (`body.cancel()`, o que el reproductor suelte la
+ * respuesta al saltar o cambiar de canción) NO corta la descarga de abajo. La conexión se
+ * quedaba ocupada a medio bajar y, cuando se juntaban varias en el mismo servidor de YouTube
+ * (con tu proveedor suele ser siempre el mismo par), las peticiones nuevas no recibían
+ * respuesta nunca: «No se pudo reproducir» en canciones que no estaban ya resueltas. Por eso
+ * el cuerpo se envuelve y, al cancelarlo, se aborta la petición de verdad.
+ */
 async function fetchWithHeadersTimeout(url: string, range: string): Promise<Response> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), HEADERS_TIMEOUT_MS)
+  let res: Response
   try {
-    return await net.fetch(url, { headers: { Range: range }, signal: controller.signal })
+    res = await net.fetch(url, { headers: { Range: range }, signal: controller.signal })
   } finally {
     clearTimeout(timer)
   }
+  return abortOnCancel(res, controller)
+}
+
+/** El mismo `Response`, pero cancelar su cuerpo aborta la petición y libera la conexión. */
+function abortOnCancel(res: Response, controller: AbortController): Response {
+  if (!res.body) return res
+  const reader = res.body.getReader()
+  const body = new ReadableStream<Uint8Array>({
+    async pull(stream) {
+      try {
+        const { done, value } = await reader.read()
+        if (done) stream.close()
+        else stream.enqueue(value)
+      } catch (error) {
+        stream.error(error)
+      }
+    },
+    cancel(reason) {
+      controller.abort(reason)
+      return reader.cancel(reason).catch(() => undefined)
+    },
+  })
+  return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers })
 }
 
 async function fetchUpstream(videoId: string, range: string, force: boolean): Promise<Response> {
@@ -472,7 +505,15 @@ export async function trackResponse(videoId: string, rangeHeader: string | null)
     return new Response(local.body, { status: local.status, headers })
   }
   const range = rangeHeader ?? 'bytes=0-'
-  let upstream = await fetchUpstream(videoId, range, false)
+  let upstream: Response
+  try {
+    upstream = await fetchUpstream(videoId, range, false)
+  } catch (error) {
+    // YouTube no contestó a la URL guardada: se resuelve otra (otro servidor) una vez.
+    if ((error as Error)?.name !== 'AbortError') throw error
+    console.warn('[dezzy-media] sin respuesta; se resuelve de nuevo', videoId)
+    upstream = await fetchUpstream(videoId, range, true)
+  }
   if (upstream.status === 403 || upstream.status === 410) {
     await upstream.body?.cancel()
     upstream = await fetchUpstream(videoId, range, true)
