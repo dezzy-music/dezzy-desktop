@@ -328,6 +328,11 @@ let resumeAt: number | null = saved?.position ?? null
 
 /** Evita que una resolución lenta pise a una canción elegida después. */
 let loadToken = 0
+/** Si una canción no empieza en este tiempo, se reintenta una vez desde cero y luego se salta. */
+const LOAD_WATCH_MS = 15_000
+let loadWatch: ReturnType<typeof setTimeout> | null = null
+/** Token de la carga cuya fuente cambió el vigilante (su play() anterior acaba en AbortError). */
+let reloaded = 0
 
 /** Tiempo escuchado de verdad de la canción actual (para Estadísticas). */
 let listenTrack: Track | null = null
@@ -374,17 +379,32 @@ export const usePlayer = create<PlayerStore>((set, get) => {
     audio.playbackRate = rate
     audio.src = mediaUrl(videoId)
     if (startAt > 0) audio.currentTime = startAt
-    try {
-      // Sin await: si Chromium no deja reanudar el contexto, el audio no debe quedarse esperando.
-      if (graph?.ctx.state === 'suspended') void graph.ctx.resume().catch(() => undefined)
-      await audio.play()
-    } catch (error) {
-      if (token !== loadToken) return
-      // AbortError: otra canción interrumpió esta; no es un fallo.
-      if ((error as DOMException)?.name === 'AbortError') return
-      set({ status: 'error', error: 'No se pudo reproducir esta canción' })
-      skipAfterError(token)
-      return
+    watchLoad(token, videoId, startAt)
+    for (;;) {
+      try {
+        // Sin await: si Chromium no deja reanudar el contexto, el audio no debe quedarse esperando.
+        if (graph?.ctx.state === 'suspended') void graph.ctx.resume().catch(() => undefined)
+        await audio.play()
+        break
+      } catch (error) {
+        if (token !== loadToken) return
+        if ((error as DOMException)?.name === 'AbortError') {
+          // El vigilante cambió la fuente para reintentar: se espera al nuevo intento.
+          if (reloaded === token) {
+            reloaded = 0
+            continue
+          }
+          // Otra canción interrumpió esta; no es un fallo.
+          return
+        }
+        set({ status: 'error', error: 'No se pudo reproducir esta canción' })
+        skipAfterError(token)
+        return
+      }
+    }
+    if (token === loadToken && loadWatch) {
+      clearTimeout(loadWatch)
+      loadWatch = null
     }
     window.dezzy.history.record({ ...track, videoId })
     listenTrack = { ...track, videoId }
@@ -401,6 +421,32 @@ export const usePlayer = create<PlayerStore>((set, get) => {
     normGain = gainFor(info)
     set({ stream: info })
     applyOutput()
+  }
+
+  /**
+   * Vigilante de arranque: antes, si la petición de audio se colgaba, la canción se quedaba
+   * cargando para siempre. Ahora, a los 15 s se pide otra vez (el proceso principal ya soltó
+   * la petición colgada) y, si tampoco llega, se marca el fallo y se pasa a la siguiente.
+   */
+  function watchLoad(token: number, videoId: string, startAt: number, retried = false): void {
+    if (loadWatch) clearTimeout(loadWatch)
+    loadWatch = setTimeout(() => {
+      loadWatch = null
+      if (token !== loadToken || get().status !== 'loading' || audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return
+      if (!retried) {
+        console.warn('[player] la canción no arrancó; se reintenta', videoId)
+        reloaded = token
+        audio.src = `${mediaUrl(videoId)}?retry=${Date.now()}`
+        if (startAt > 0) audio.currentTime = startAt
+        watchLoad(token, videoId, startAt, true)
+        return
+      }
+      reloaded = 0
+      audio.removeAttribute('src')
+      audio.load()
+      set({ status: 'error', error: 'La canción no terminó de cargar' })
+      skipAfterError(token)
+    }, LOAD_WATCH_MS)
   }
 
   function skipAfterError(token: number): void {

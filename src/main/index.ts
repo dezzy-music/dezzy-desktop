@@ -177,7 +177,9 @@ function registerIpc(): void {
     if (!fromMainWindow(event) || typeof track?.title !== 'string') return null
     const artists = typeof track.artists === 'string' ? track.artists : ''
     const duration = typeof track.duration === 'number' ? track.duration : null
-    return matchTrack(track.title.slice(0, 200), artists.slice(0, 200), duration).catch(() => null)
+    // Con plazo: una búsqueda colgada dejaba la canción importada cargando para siempre.
+    const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), 12_000))
+    return Promise.race([matchTrack(track.title.slice(0, 200), artists.slice(0, 200), duration).catch(() => null), timeout])
   })
 
   ipcMain.on('music:prefetch', (event, videoId: unknown) => {

@@ -12,13 +12,40 @@ import type { Types } from 'youtubei.js'
 
 type InnerTubeClient = Types.InnerTubeClient
 import { MEDIA_SCHEME, VIDEO_ID_RE, type AudioQuality, type StreamInfo } from '@shared/music'
-import { evalInSandbox, mintPoToken, resetPoToken } from './potoken'
+import { evalInSandbox, mintPoToken, resetBotGuard, resetPoToken } from './potoken'
 import { backgroundResponse } from './appearance'
 
 /** Orden de clientes: el primero es el que funciona hoy; los demás, por si YouTube cambia. */
 const CLIENTS: InnerTubeClient[] = ['TV_SIMPLY', 'YTMUSIC', 'MWEB', 'IOS']
 const SESSION_TTL_MS = 6 * 60 * 60 * 1000
 const PROBE_OFFSET = 1_200_000
+/**
+ * Tiempos límite. Sin ellos, una petición colgada (red que cambió, PC que despertó de la
+ * suspensión, ventana de BotGuard muerta) dejaba la canción cargando para siempre.
+ */
+const SESSION_TIMEOUT_MS = 12_000
+const INFO_TIMEOUT_MS = 8_000
+const PROBE_TIMEOUT_MS = 6_000
+const HEADERS_TIMEOUT_MS = 10_000
+const RESOLVE_DEADLINE_MS = 35_000
+/** Ventaja del cliente que ganó la última vez antes de lanzar a los demás en paralelo. */
+const HEAD_START_MS = 1_500
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`tiempo agotado en ${label}`)), ms)
+    promise.then(
+      (v) => {
+        clearTimeout(timer)
+        resolve(v)
+      },
+      (e) => {
+        clearTimeout(timer)
+        reject(e)
+      },
+    )
+  })
+}
 
 interface Resolved {
   url: string
@@ -65,7 +92,7 @@ Platform.shim.eval = async (data, env) => {
 /** Sesión anónima de streaming (visitorData real del servidor + reproductor para descifrar). */
 function streamingSession(): Promise<Innertube> {
   if (!session || Date.now() - session.createdAt > SESSION_TTL_MS) {
-    const yt = Innertube.create({ retrieve_player: true, generate_session_locally: false })
+    const yt = withTimeout(Innertube.create({ retrieve_player: true, generate_session_locally: false }), SESSION_TIMEOUT_MS, 'crear la sesión')
     yt.catch(() => {
       if (session?.yt === yt) session = null
     })
@@ -103,22 +130,42 @@ function orderedClients(): InnerTubeClient[] {
   return lastWinner ? [lastWinner, ...CLIENTS.filter((c) => c !== lastWinner)] : [...CLIENTS]
 }
 
-/** El primero que resuelve gana; el resto se ignora (no se espera a los lentos). */
-async function firstResolved<T>(attempts: Promise<T | null>[]): Promise<T | null> {
-  if (attempts.length === 0) return null
+/**
+ * Carrera de clientes, como en Android: el que ganó la última vez sale primero con una
+ * pequeña ventaja; si falla o tarda más de HEAD_START_MS, salen todos los demás a la vez.
+ * El primero que devuelve audio válido gana y no se espera a los lentos.
+ */
+function raceClients<T>(clients: InnerTubeClient[], attempt: (c: InnerTubeClient) => Promise<T | null>): Promise<T | null> {
   return new Promise<T | null>((resolve) => {
-    let left = attempts.length
-    for (const attempt of attempts) {
-      attempt
+    if (clients.length === 0) return resolve(null)
+    let running = 0
+    let restStarted = false
+    let settled = false
+    const finish = (value: T | null): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(value)
+    }
+    const run = (client: InnerTubeClient): void => {
+      running += 1
+      attempt(client)
+        .catch(() => null)
         .then((value) => {
-          if (value) resolve(value)
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          left -= 1
-          if (left === 0) resolve(null)
+          running -= 1
+          if (value) return finish(value)
+          if (client === clients[0]) startRest()
+          if (running === 0 && restStarted) finish(null)
         })
     }
+    const startRest = (): void => {
+      if (restStarted) return
+      restStarted = true
+      for (const client of clients.slice(1)) run(client)
+      if (running === 0) finish(null)
+    }
+    const timer = setTimeout(startRest, HEAD_START_MS)
+    run(clients[0])
   })
 }
 
@@ -126,7 +173,7 @@ async function firstResolved<T>(attempts: Promise<T | null>[]): Promise<T | null
 async function probe(url: string, length: number): Promise<boolean> {
   const start = length > PROBE_OFFSET + 1 ? PROBE_OFFSET : 0
   try {
-    const res = await net.fetch(url, { headers: { Range: `bytes=${start}-${start}` } })
+    const res = await net.fetch(url, { headers: { Range: `bytes=${start}-${start}` }, signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) })
     await res.arrayBuffer()
     return res.status === 206 || res.status === 200
   } catch {
@@ -135,7 +182,7 @@ async function probe(url: string, length: number): Promise<boolean> {
 }
 
 async function tryClient(yt: Innertube, videoId: string, client: InnerTubeClient, pot: string): Promise<Resolved | null> {
-  const info = await yt.getBasicInfo(videoId, { client, po_token: pot })
+  const info = await withTimeout(yt.getBasicInfo(videoId, { client, po_token: pot }), INFO_TIMEOUT_MS, client)
   const formats = info.streaming_data?.adaptive_formats ?? []
   const audio = formats
     .filter((f) => f.has_audio && !f.has_video)
@@ -167,10 +214,35 @@ async function tryClient(yt: Innertube, videoId: string, client: InnerTubeClient
   }
 }
 
+/** Algo falló por dentro (BotGuard o la sesión): se rehace antes del reintento. */
+function resetStreaming(hard: boolean): void {
+  probeTrust.clear()
+  session = null
+  if (hard) resetBotGuard()
+  else resetPoToken()
+}
+
+function looksStuck(errors: string[]): boolean {
+  return errors.some((e) => /BotGuard|tiempo agotado|cerrado/i.test(e))
+}
+
+/** Sesión + PoToken; si fallan (ventana muerta, red caída), se rehacen una vez desde cero. */
+async function sessionAndToken(): Promise<{ yt: Innertube; pot: string }> {
+  const get = async (): Promise<{ yt: Innertube; pot: string }> => {
+    const yt = await streamingSession()
+    return { yt, pot: await mintPoToken(yt.session.context.client.visitorData ?? '') }
+  }
+  try {
+    return await get()
+  } catch (error) {
+    console.warn('[dezzy-media] sesión o PoToken fallaron; se rehacen', error)
+    resetStreaming(true)
+    return get()
+  }
+}
+
 async function resolveFresh(videoId: string, retried = false): Promise<Resolved> {
-  const yt = await streamingSession()
-  const visitor = yt.session.context.client.visitorData ?? ''
-  const pot = await mintPoToken(visitor)
+  const { yt, pot } = await sessionAndToken()
   const errors: string[] = []
   const attempt = async (client: InnerTubeClient): Promise<Resolved | null> => {
     try {
@@ -185,16 +257,11 @@ async function resolveFresh(videoId: string, retried = false): Promise<Resolved>
     }
     return null
   }
-  // El que funcionó la última vez va solo (casi siempre basta); si falla, los demás a la
-  // vez en lugar de uno detrás de otro.
-  const [first, ...rest] = orderedClients()
-  const resolved = (await attempt(first)) ?? (await firstResolved(rest.map(attempt)))
+  const resolved = await raceClients(orderedClients(), attempt)
   if (resolved) return resolved
   if (!retried) {
-    probeTrust.clear()
-    // Token o sesión caducados: se rehacen una vez.
-    resetPoToken()
-    session = null
+    // Token o sesión caducados (o BotGuard colgado): se rehacen una vez.
+    resetStreaming(looksStuck(errors))
     return resolveFresh(videoId, true)
   }
   throw new Error(`No se pudo obtener el audio (${errors.join('; ')})`)
@@ -210,7 +277,9 @@ export async function resolveStream(videoId: string, force = false): Promise<Res
   }
   let pending = inFlight.get(videoId)
   if (!pending) {
-    pending = resolveFresh(videoId)
+    // Plazo total: si algo se cuelga, la petición falla y la siguiente empieza de nuevo en vez
+    // de esperar para siempre a la misma promesa.
+    pending = withTimeout(resolveFresh(videoId), RESOLVE_DEADLINE_MS, 'resolver la canción')
       .then((r) => {
         cache.set(videoId, r)
         return r
@@ -237,7 +306,7 @@ async function tryVideoClient(
   client: InnerTubeClient,
   pot: string,
 ): Promise<ResolvedVideo | null> {
-  const info = await yt.getBasicInfo(videoId, { client, po_token: pot })
+  const info = await withTimeout(yt.getBasicInfo(videoId, { client, po_token: pot }), INFO_TIMEOUT_MS, client)
   const formats = (info.streaming_data?.adaptive_formats ?? [])
     .filter((f) => f.has_video && !f.has_audio && (f.height ?? 0) <= maxHeight && /avc1|vp9|vp09/.test(f.mime_type))
     // Más alto primero; a igual altura, H.264 (decodificación por hardware casi siempre).
@@ -255,17 +324,17 @@ async function tryVideoClient(
 }
 
 async function resolveVideoFresh(videoId: string, maxHeight: number, retried = false): Promise<ResolvedVideo> {
-  const yt = await streamingSession()
-  const pot = await mintPoToken(yt.session.context.client.visitorData ?? '')
+  const { yt, pot } = await sessionAndToken()
+  const errors: string[] = []
   const attempt = (client: InnerTubeClient): Promise<ResolvedVideo | null> =>
-    tryVideoClient(yt, videoId, maxHeight, client, pot).catch(() => null)
-  const [first, ...rest] = orderedClients()
-  const resolved = (await attempt(first)) ?? (await firstResolved(rest.map(attempt)))
+    tryVideoClient(yt, videoId, maxHeight, client, pot).catch((error) => {
+      errors.push(String(error))
+      return null
+    })
+  const resolved = await raceClients(orderedClients(), attempt)
   if (resolved) return resolved
   if (!retried) {
-    probeTrust.clear()
-    resetPoToken()
-    session = null
+    resetStreaming(looksStuck(errors))
     return resolveVideoFresh(videoId, maxHeight, true)
   }
   throw new Error('Sin vídeo disponible')
@@ -282,7 +351,7 @@ async function resolveVideo(videoId: string, maxHeight: number): Promise<Resolve
   if (cached && Date.now() < cached.expiresAt) return cached
   let pending = videoInFlight.get(key)
   if (!pending) {
-    pending = resolveVideoFresh(videoId, maxHeight)
+    pending = withTimeout(resolveVideoFresh(videoId, maxHeight), RESOLVE_DEADLINE_MS, 'resolver el vídeo')
       .then((r) => {
         videoCache.set(key, r)
         return r
@@ -295,12 +364,12 @@ async function resolveVideo(videoId: string, maxHeight: number): Promise<Resolve
 
 async function serveVideo(videoId: string, maxHeight: number, range: string): Promise<Response> {
   let resolved = await resolveVideo(videoId, maxHeight)
-  let upstream = await net.fetch(resolved.url, { headers: { Range: range } })
+  let upstream = await fetchWithHeadersTimeout(resolved.url, range)
   if (upstream.status === 403 || upstream.status === 410) {
     await upstream.body?.cancel()
     videoCache.delete(`${videoId}@${maxHeight}`)
     resolved = await resolveVideo(videoId, maxHeight)
-    upstream = await net.fetch(resolved.url, { headers: { Range: range } })
+    upstream = await fetchWithHeadersTimeout(resolved.url, range)
   }
   const headers = new Headers()
   for (const name of ['content-length', 'content-range']) {
@@ -340,9 +409,20 @@ export function registerMediaScheme(): void {
   ])
 }
 
+/** Pide a YouTube con plazo para las cabeceras; el cuerpo (la canción) tarda lo que haga falta. */
+async function fetchWithHeadersTimeout(url: string, range: string): Promise<Response> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), HEADERS_TIMEOUT_MS)
+  try {
+    return await net.fetch(url, { headers: { Range: range }, signal: controller.signal })
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 async function fetchUpstream(videoId: string, range: string, force: boolean): Promise<Response> {
   const resolved = await resolveStream(videoId, force)
-  return net.fetch(resolved.url, { headers: { Range: range } })
+  return fetchWithHeadersTimeout(resolved.url, range)
 }
 
 type LocalSource = (videoId: string, range: string | null) => Response | null

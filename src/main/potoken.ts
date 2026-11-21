@@ -13,6 +13,9 @@ import { buildURL, getHeaders } from 'bgutils-js/utils'
 const REQUEST_KEY = 'O43z0dpjhgX20SCx4KAo'
 const PARTITION = 'dezzy-botguard'
 const TIMEOUT_MS = 20_000
+/** Peticiones a Google y descifrado: si tardan más, algo se colgó (red caída, ventana muerta). */
+const NET_TIMEOUT_MS = 10_000
+const EVAL_TIMEOUT_MS = 8_000
 
 let win: BrowserWindow | null = null
 let ready: Promise<BrowserWindow> | null = null
@@ -48,31 +51,77 @@ function getWindow(): Promise<BrowserWindow> {
       backgroundThrottling: false,
     },
   })
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  win.webContents.on('will-navigate', (e) => e.preventDefault())
-  win.on('closed', () => {
-    win = null
-    ready = null
-    minterExpiresAt = 0
-    for (const [, p] of pending) p.reject(new Error('BotGuard cerrado'))
-    pending.clear()
-  })
   const current = win
+  current.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  current.webContents.on('will-navigate', (e) => e.preventDefault())
+  // Si el proceso de la ventana muere o se cuelga (horas abierta, suspensión del PC, falta de
+  // memoria), se tira y la siguiente petición crea otra. Antes se quedaba muerta para siempre
+  // y ninguna canción nueva llegaba a sonar.
+  current.webContents.on('render-process-gone', (_e, details) => {
+    console.warn('[botguard] la ventana murió:', details.reason)
+    discardWindow(current)
+  })
+  current.on('unresponsive', () => discardWindow(current))
+  current.on('closed', () => forget(current))
   // Documento vacío con origen youtube.com, como hace NewPipe con su WebView.
   ready = current
     .loadURL('data:text/html,<!doctype html><html><head><title>bg</title></head><body></body></html>', {
       baseURLForDataURL: 'https://www.youtube.com/',
     })
     .then(() => current)
+  ready.catch(() => discardWindow(current))
   return ready
 }
 
+/** El minter vive dentro de la ventana: al perderla, se pierde también. */
+function forget(target: BrowserWindow): void {
+  if (win !== target) return
+  win = null
+  ready = null
+  minterExpiresAt = 0
+  tokenCache.clear()
+  for (const [, p] of pending) p.reject(new Error('BotGuard cerrado'))
+  pending.clear()
+}
+
+function discardWindow(target: BrowserWindow): void {
+  forget(target)
+  if (!target.isDestroyed()) target.destroy()
+}
+
+/** Rehace todo BotGuard: ventana nueva, minter nuevo y tokens nuevos. */
+export function resetBotGuard(): void {
+  resetPoToken()
+  if (win) discardWindow(win)
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string, onTimeout?: () => void): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      onTimeout?.()
+      reject(new Error(`BotGuard: tiempo agotado en ${label}`))
+    }, ms)
+    promise.then(
+      (v) => {
+        clearTimeout(timer)
+        resolve(v)
+      },
+      (e) => {
+        clearTimeout(timer)
+        reject(e)
+      },
+    )
+  })
+}
+
 async function call<T>(channel: string, payload: Record<string, unknown>): Promise<T> {
-  const target = await getWindow()
+  const target = await withTimeout(getWindow(), TIMEOUT_MS, 'abrir la ventana')
   const id = nextId++
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
       pending.delete(id)
+      // Una ventana que no contesta en 20 s está muerta: la próxima vez, otra.
+      discardWindow(target)
       reject(new Error(`BotGuard: tiempo agotado en ${channel}`))
     }, TIMEOUT_MS)
     pending.set(id, {
@@ -90,7 +139,12 @@ async function call<T>(channel: string, payload: Record<string, unknown>): Promi
 }
 
 async function postJson(url: string, body: unknown): Promise<unknown> {
-  const res = await net.fetch(url, { method: 'POST', headers: getHeaders(), body: JSON.stringify(body) })
+  const res = await net.fetch(url, {
+    method: 'POST',
+    headers: getHeaders(),
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(NET_TIMEOUT_MS),
+  })
   if (!res.ok) throw new Error(`BotGuard: ${new URL(url).pathname} respondió ${res.status}`)
   return res.json()
 }
@@ -101,7 +155,9 @@ async function createMinter(): Promise<void> {
   let interpreterJavascript = challenge.interpreterJavascript?.privateDoNotAccessOrElseSafeScriptWrappedValue
   const interpreterUrl = challenge.interpreterUrl?.privateDoNotAccessOrElseTrustedResourceUrlWrappedValue
   if (!interpreterJavascript && interpreterUrl) {
-    const res = await net.fetch(interpreterUrl.startsWith('//') ? `https:${interpreterUrl}` : interpreterUrl)
+    const res = await net.fetch(interpreterUrl.startsWith('//') ? `https:${interpreterUrl}` : interpreterUrl, {
+      signal: AbortSignal.timeout(NET_TIMEOUT_MS),
+    })
     interpreterJavascript = await res.text()
   }
   if (!interpreterJavascript || !challenge.program || !challenge.globalName) {
@@ -153,6 +209,9 @@ export function shutdownPoToken(): void {
  * la ventana aislada, nunca en el proceso principal con acceso a Node.
  */
 export async function evalInSandbox(code: string): Promise<unknown> {
-  const target = await getWindow()
-  return target.webContents.executeJavaScript(`(function(){${code}\n})()`)
+  const target = await withTimeout(getWindow(), TIMEOUT_MS, 'abrir la ventana')
+  // executeJavaScript no termina nunca si el proceso de la ventana murió.
+  return withTimeout(target.webContents.executeJavaScript(`(function(){${code}\n})()`), EVAL_TIMEOUT_MS, 'descifrar', () =>
+    discardWindow(target),
+  )
 }
