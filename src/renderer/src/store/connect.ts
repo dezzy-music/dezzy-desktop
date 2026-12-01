@@ -26,6 +26,7 @@ import type {
 } from '@shared/connect'
 import {
   asRemote,
+  audioLoaded,
   audioTime,
   onPlayerAction,
   setRateNudge,
@@ -84,6 +85,12 @@ interface ConnectStore {
   search(): void
   /** Tocar un dispositivo: la música pasa a sonar sólo allí (como en Spotify). */
   moveTo(id: string): Promise<void>
+  /** Entrar como mando a la reproducción que ya está puesta en ese dispositivo. */
+  joinRemote(id: string): Promise<void>
+  /** Traer a este ordenador la canción y cola que ya están sonando en ese dispositivo. */
+  pullFrom(id: string): Promise<void>
+  /** Sumarse a escuchar en sincronía la reproducción que ya suena en ese dispositivo. */
+  followDevice(id: string): Promise<void>
   /** Casilla de un dispositivo: que suene también allí, o que deje de sonar. */
   setPlaying(id: string, on: boolean): Promise<void>
   /** Casilla «Este ordenador». */
@@ -251,6 +258,8 @@ interface MemberInfo {
 
 /** Los nuestros cuando somos centro, por id. */
 const memberInfo = new Map<string, MemberInfo>()
+/** Mandos silenciosos que entraron a controlar nuestra sesión sin reproducir audio. */
+const controllerIds = new Set<string>()
 /** De los nuestros, en el que suena sólo allí (como mando). */
 let hostId: string | null = null
 /** Cortes pedidos por nosotros: no se avisan como pérdida de conexión. */
@@ -269,8 +278,49 @@ let lastAnnounceAt = 0
 let toastTimer: number | undefined
 let tick = 0
 
+/** ¿Hay una canción cargada o sonando aquí (no una cola en frío de ayer)? */
+export function hasLivePlayback(): boolean {
+  if (role() === 'remote') return false
+  const p = usePlayer.getState()
+  const track = p.queue[p.index]
+  return Boolean(track && (p.status === 'playing' || p.status === 'loading' || audioLoaded()))
+}
+
+let lastNowKey = ''
+
+/** Publica en la red local qué canción está puesta aquí para que otros dispositivos puedan entrar. */
+function publishNow(): void {
+  if (!hasLivePlayback()) {
+    if (lastNowKey !== '') {
+      lastNowKey = ''
+      window.dezzy.connect.setNow(null)
+    }
+    return
+  }
+  const p = usePlayer.getState()
+  const track = p.queue[p.index]
+  if (!track) {
+    if (lastNowKey !== '') {
+      lastNowKey = ''
+      window.dezzy.connect.setNow(null)
+    }
+    return
+  }
+  const playing = p.status === 'playing' || p.status === 'loading'
+  const key = `${track.videoId ?? ''}|${track.title}|${track.artists}|${playing}`
+  if (key === lastNowKey) return
+  lastNowKey = key
+  window.dezzy.connect.setNow({
+    id: track.videoId ?? '',
+    title: track.title,
+    artists: track.artists,
+    playing,
+  })
+}
+
 function set(partial: Partial<ConnectStore>): void {
   useConnect.setState(partial)
+  if ('role' in partial) publishNow()
 }
 
 function role(): Role | null {
@@ -662,6 +712,13 @@ function releaseMembers(except?: string): void {
     send({ t: 'stop' }, id)
     window.dezzy.connect.close(id)
   }
+  for (const id of [...controllerIds]) {
+    if (id === except) continue
+    controllerIds.delete(id)
+    leavingIds.add(id)
+    send({ t: 'stop' }, id)
+    window.dezzy.connect.close(id)
+  }
   if (hostId && !memberInfo.has(hostId)) hostId = null
   emitMembers()
 }
@@ -682,6 +739,7 @@ function endSession(reason: string | null): void {
   setRateNudge(1)
   if (role() === 'remote') leaveRemote(false)
   memberInfo.clear()
+  controllerIds.clear()
   hostId = null
   holdUntil = 0
   set({ role: null, hub: null, drift: null, ...(reason ? { notice: reason } : {}) })
@@ -718,6 +776,7 @@ function removeMember(id: string, resumeHere: boolean, reason: string | null): v
 
 function onPeerLost(id: string, name: string): void {
   const quiet = leavingIds.delete(id)
+  controllerIds.delete(id)
   const hub = useConnect.getState().hub
   if (hub?.id === id) {
     endSession(quiet ? null : `Se perdió la conexión con ${name}.`)
@@ -813,7 +872,7 @@ function onMessage(message: ConnectMessage, from: string, name: string): void {
         }
         return
       }
-      if (isCenter(r) && memberInfo.has(from)) {
+      if (isCenter(r) && (memberInfo.has(from) || controllerIds.has(from))) {
         // El anfitrión ya manda su estado; los demás piden permiso al centro.
         if (from === hostId || !useConnect.getState().controlAll) return
         if (r === 'leader') obey(cmd)
@@ -832,7 +891,78 @@ function onMessage(message: ConnectMessage, from: string, name: string): void {
       }
       return
     }
+    case 'join': {
+      const mode = message.mode
+      if (mode === 'remote') {
+        const pb = localPlayback()
+        if (r === null || r === 'host') {
+          if (r === null) becomeMember(from, name, 'host', true)
+          else if (hub && hub.id !== from) {
+            leaveHub()
+            becomeMember(from, name, 'host', true)
+          }
+          if (pb) send(stateMessage(pb), from)
+          broadcast(true)
+        } else if (r === 'leader') {
+          controllerIds.add(from)
+          if (pb) send(stateMessage(pb), from)
+        }
+        return
+      }
+      if (mode === 'pull') {
+        const pb = r === 'remote' ? (theirs ? fresh(theirs) : null) : localPlayback()
+        if (!pb) return
+        const handoffPb: ConnectPlayback = { ...pb, playing: true }
+        send({ t: 'handoff', pb: handoffPb }, from)
+        if (hub && hub.id !== from) leaveHub()
+        releaseMembers(from)
+        memberInfo.clear()
+        controllerIds.clear()
+        memberInfo.set(from, { host: true, drift: null, volume: null, offset: savedOffset(from), taken: true })
+        hostId = from
+        becomeRemote(handoffPb)
+        emitMembers()
+        return
+      }
+      if (mode === 'follow') {
+        const pb = localPlayback()
+        if (!pb || r === 'remote' || r === 'host') return
+        controllerIds.delete(from)
+        const info: MemberInfo = { host: false, drift: null, volume: null, offset: savedOffset(from), taken: true }
+        memberInfo.set(from, info)
+        if (r !== 'leader') set({ role: 'leader' })
+        emitMembers()
+        send(takeMessage('both', pb, from), from)
+        broadcast(true)
+      }
+      return
+    }
+    case 'handoff': {
+      const pb = parsePlayback(message.pb)
+      if (!pb) return
+      if (isCenter(r)) {
+        if (r === 'remote') leaveRemote(false)
+        releaseMembers(from)
+        memberInfo.clear()
+        controllerIds.clear()
+        hostId = null
+        emitMembers()
+      }
+      if (hub && hub.id !== from) leaveHub()
+      becomeMember(from, name, 'host', true)
+      set({ drift: null })
+      setRateNudge(1)
+      playFrom(pb)
+      broadcast(true)
+      publishNow()
+      return
+    }
     case 'stop': {
+      if (controllerIds.delete(from)) {
+        leavingIds.add(from)
+        window.dezzy.connect.close(from)
+        return
+      }
       if (hub && from === hub.id) {
         leavingIds.add(from)
         if (r !== 'remote') asRemote(() => usePlayer.getState().setPlaying(false))
@@ -942,7 +1072,11 @@ export const useConnect = create<ConnectStore>(() => ({
       }
       if (!fromRemote && (action.type === 'seek' || action.type === 'ready')) broadcast(true)
     })
-    const offPlayer = usePlayer.subscribe(() => broadcast())
+    const offPlayer = usePlayer.subscribe(() => {
+      broadcast()
+      publishNow()
+    })
+    publishNow()
     const timer = window.setInterval(() => {
       tick++
       const r = role()
@@ -991,6 +1125,36 @@ export const useConnect = create<ConnectStore>(() => ({
     } else becomeRemote(pb)
   },
 
+  async joinRemote(id) {
+    if (role() === 'remote' && hostId === id && memberInfo.size === 1) return
+    if (!(await ensureLink(id))) return
+    if (useConnect.getState().hub) leaveHub()
+    releaseMembers(id)
+    memberInfo.clear()
+    controllerIds.clear()
+    memberInfo.set(id, { host: true, drift: null, volume: null, offset: savedOffset(id), taken: true })
+    hostId = id
+    emitMembers()
+    becomeRemote(null)
+    send({ t: 'join', mode: 'remote' }, id)
+  },
+
+  async pullFrom(id) {
+    if (!(await ensureLink(id))) return
+    send({ t: 'join', mode: 'pull' }, id)
+  },
+
+  async followDevice(id) {
+    if (!(await ensureLink(id))) return
+    if (useConnect.getState().hub) leaveHub()
+    releaseMembers(id)
+    memberInfo.clear()
+    controllerIds.clear()
+    hostId = null
+    emitMembers()
+    send({ t: 'join', mode: 'follow' }, id)
+  },
+
   async setPlaying(id, on) {
     if (!on) {
       if (!memberInfo.has(id)) return
@@ -1001,6 +1165,11 @@ export const useConnect = create<ConnectStore>(() => ({
       return
     }
     if (memberInfo.has(id)) return
+    const remoteHasNow = Boolean(useConnect.getState().conn.devices.find((d) => d.id === id)?.now)
+    if (!hasLivePlayback() && remoteHasNow) {
+      await useConnect.getState().followDevice(id)
+      return
+    }
     if (!(await ensureLink(id))) return
     if (useConnect.getState().hub) leaveHub()
     const info: MemberInfo = { host: false, drift: null, volume: null, offset: savedOffset(id), taken: false }

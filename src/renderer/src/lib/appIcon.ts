@@ -1,14 +1,17 @@
 /**
- * Icono de la app: dos formas (d·play, la predeterminada, y la estrella de Dezzy) y tres colores
- * libres (fondo, figura y acento). Es el mismo dibujo que en Android, sobre un lienzo de 512.
+ * Icono de la app: dos formas (d·play, la predeterminada, y la estrella de Dezzy), tres colores
+ * libres (fondo, figura y acento) y acabado (Sólido, Puntos Nothing o Liquid Glass).
+ * Es el mismo dibujo que en Android (`AppIcon.kt`), sobre un lienzo de 512.
  */
 export type IconShape = 'd' | 'star'
+export type IconFinish = 'solid' | 'nothing_dots' | 'liquid_glass_dark'
 
 export interface IconStyle {
   shape: IconShape
   bg: string
   fg: string
   ac: string
+  finish: IconFinish
 }
 
 export interface IconPalette {
@@ -16,6 +19,7 @@ export interface IconPalette {
   bg: string
   fg: string
   ac: string
+  finish?: IconFinish
 }
 
 export const ICON_PALETTES: IconPalette[] = [
@@ -27,6 +31,9 @@ export const ICON_PALETTES: IconPalette[] = [
   { name: 'Coral', bg: '#FF7A59', fg: '#1B1B1F', ac: '#FFF1E6' },
   { name: 'Bosque', bg: '#14532D', fg: '#ECFDF5', ac: '#FACC15' },
   { name: 'Papel', bg: '#F7F5FF', fg: '#0B0B10', ac: '#7C3AED' },
+  { name: 'Nothing OLED', bg: '#07080B', fg: '#F4F4F0', ac: '#D71920', finish: 'nothing_dots' },
+  { name: 'Nothing Claro', bg: '#F2F2EC', fg: '#121316', ac: '#D71920', finish: 'nothing_dots' },
+  { name: 'Liquid Glass', bg: '#0B0D14', fg: '#E2E8F0', ac: '#38BDF8', finish: 'liquid_glass_dark' },
 ]
 
 export const SHAPE_LABEL: Record<IconShape, string> = { d: 'd · play', star: 'Estrella' }
@@ -47,29 +54,94 @@ export const GLYPH_BOX: Record<IconShape, [number, number, number, number]> = {
 
 const HEX = /^#[0-9a-f]{6}$/i
 
-/** Normaliza lo guardado: forma conocida y colores #RRGGBB; si no, el original. */
-export function iconStyleOf(raw: { iconShape: string; iconBg: string; iconFg: string; iconAc: string }): IconStyle {
+function isLightHex(hex: string): boolean {
+  const n = parseInt(hex.slice(1), 16)
+  const r = (n >> 16) / 255
+  const g = ((n >> 8) & 255) / 255
+  const b = (n & 255) / 255
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.5
+}
+
+/** Normaliza lo guardado: forma conocida, colores #RRGGBB y acabado; si no, el original. */
+export function iconStyleOf(raw: { iconShape: string; iconBg: string; iconFg: string; iconAc: string; iconFinish?: string }): IconStyle {
   const p = ICON_PALETTES[0]
+  const finish: IconFinish =
+    raw.iconFinish === 'nothing_dots' || raw.iconFinish === 'liquid_glass_dark' ? raw.iconFinish : 'solid'
   return {
     shape: raw.iconShape === 'star' ? 'star' : 'd',
     bg: HEX.test(raw.iconBg) ? raw.iconBg : p.bg,
     fg: HEX.test(raw.iconFg) ? raw.iconFg : p.fg,
     ac: HEX.test(raw.iconAc) ? raw.iconAc : p.ac,
+    finish,
   }
 }
 
 export function paletteIndex(s: IconStyle): number {
-  return ICON_PALETTES.findIndex((p) => p.bg.toLowerCase() === s.bg.toLowerCase() && p.fg.toLowerCase() === s.fg.toLowerCase() && p.ac.toLowerCase() === s.ac.toLowerCase())
+  return ICON_PALETTES.findIndex(
+    (p) =>
+      p.bg.toLowerCase() === s.bg.toLowerCase() &&
+      p.fg.toLowerCase() === s.fg.toLowerCase() &&
+      p.ac.toLowerCase() === s.ac.toLowerCase() &&
+      (p.finish ?? 'solid') === s.finish,
+  )
 }
 
 /** Pinta el icono en un lienzo 2D de `size` px. `background: false` dibuja sólo la marca. */
 export function paintIcon(ctx: CanvasRenderingContext2D, size: number, s: IconStyle, background = true, corner = 0.22, mono?: string): void {
   ctx.save()
   if (background) {
-    ctx.fillStyle = s.bg
-    ctx.beginPath()
-    ctx.roundRect(0, 0, size, size, size * corner)
-    ctx.fill()
+    const r = size * corner
+    if (s.finish === 'liquid_glass_dark') {
+      const grad = ctx.createLinearGradient(0, 0, size, size)
+      grad.addColorStop(0, '#1D2234')
+      grad.addColorStop(1, '#07080D')
+      ctx.fillStyle = grad
+      ctx.beginPath()
+      ctx.roundRect(0, 0, size, size, r)
+      ctx.fill()
+
+      // Specular top meniscus reflection
+      ctx.fillStyle = 'rgba(255,255,255,0.12)'
+      ctx.beginPath()
+      ctx.ellipse(size * 0.5, size * 0.2, size * 0.36, size * 0.14, 0, 0, Math.PI * 2)
+      ctx.fill()
+
+      // Metallic rim border
+      const lw = Math.max(1.5, size * 0.025)
+      const inset = lw / 2
+      const rim = ctx.createLinearGradient(0, 0, size, size)
+      rim.addColorStop(0, 'rgba(255,255,255,0.6)')
+      rim.addColorStop(1, 'rgba(56,189,248,0.27)')
+      ctx.strokeStyle = rim
+      ctx.lineWidth = lw
+      ctx.beginPath()
+      ctx.roundRect(inset, inset, size - lw, size - lw, Math.max(0, r - inset))
+      ctx.stroke()
+    } else if (s.finish === 'nothing_dots') {
+      ctx.fillStyle = s.bg
+      ctx.beginPath()
+      ctx.roundRect(0, 0, size, size, r)
+      ctx.fill()
+
+      const lw = Math.max(1.2, size * 0.02)
+      const inset = lw / 2
+      ctx.strokeStyle = isLightHex(s.bg) ? 'rgba(18,19,22,0.18)' : 'rgba(255,255,255,0.24)'
+      ctx.lineWidth = lw
+      ctx.beginPath()
+      ctx.roundRect(inset, inset, size - lw, size - lw, Math.max(0, r - inset))
+      ctx.stroke()
+
+      // Vermilion hardware LED indicator
+      ctx.fillStyle = s.ac
+      ctx.beginPath()
+      ctx.arc(size * 0.78, size * 0.22, Math.max(2, size * 0.036), 0, Math.PI * 2)
+      ctx.fill()
+    } else {
+      ctx.fillStyle = s.bg
+      ctx.beginPath()
+      ctx.roundRect(0, 0, size, size, r)
+      ctx.fill()
+    }
     ctx.scale(size / 512, size / 512)
   } else {
     const [x, y, w, h] = GLYPH_BOX[s.shape]
@@ -80,10 +152,16 @@ export function paintIcon(ctx: CanvasRenderingContext2D, size: number, s: IconSt
   }
   const fg = mono ?? s.fg
   const ac = mono ?? s.ac
+  const nothingDots = !mono && s.finish === 'nothing_dots'
   if (s.shape === 'd') {
     ctx.strokeStyle = fg
-    ctx.lineWidth = 56
+    ctx.lineWidth = nothingDots ? 52 : 56
+    if (nothingDots) {
+      ctx.lineCap = 'round'
+      ctx.setLineDash([2, 38])
+    }
     ctx.stroke(new Path2D(ICON_PATHS.ring))
+    ctx.setLineDash([])
     ctx.fillStyle = fg
     ctx.fill(new Path2D(ICON_PATHS.stem))
     ctx.fillStyle = ac
@@ -91,11 +169,27 @@ export function paintIcon(ctx: CanvasRenderingContext2D, size: number, s: IconSt
   } else {
     ctx.translate(76, 76)
     ctx.scale(0.375, 0.375)
-    ctx.fillStyle = fg
-    ctx.fill(new Path2D(`${ICON_PATHS.starOut} ${ICON_PATHS.starIn}`), 'evenodd')
-    if (!mono) {
+    if (nothingDots) {
+      ctx.save()
+      ctx.globalAlpha = 0.18
+      ctx.fillStyle = fg
+      ctx.fill(new Path2D(`${ICON_PATHS.starOut} ${ICON_PATHS.starIn}`), 'evenodd')
+      ctx.restore()
+      ctx.strokeStyle = fg
+      ctx.lineWidth = 28
+      ctx.lineCap = 'round'
+      ctx.setLineDash([2, 52])
+      ctx.stroke(new Path2D(`${ICON_PATHS.starOut} ${ICON_PATHS.starIn}`))
+      ctx.setLineDash([])
       ctx.fillStyle = ac
       ctx.fill(new Path2D(ICON_PATHS.starIn))
+    } else {
+      ctx.fillStyle = fg
+      ctx.fill(new Path2D(`${ICON_PATHS.starOut} ${ICON_PATHS.starIn}`), 'evenodd')
+      if (!mono) {
+        ctx.fillStyle = ac
+        ctx.fill(new Path2D(ICON_PATHS.starIn))
+      }
     }
   }
   ctx.restore()

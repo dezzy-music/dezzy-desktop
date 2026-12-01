@@ -7,6 +7,7 @@ import { StateBox, Thumb, hueOf } from '../components/Section'
 import { TrackList } from '../components/TrackList'
 import { openItem, playItem } from '../lib/open'
 import { isLinked, useAccounts } from '../store/accounts'
+import { mergeLiked, useLikes } from '../store/likes'
 import { usePlayer } from '../store/player'
 import { useUi } from '../store/ui'
 
@@ -28,7 +29,7 @@ const TABS: { id: Tab; label: string }[] = [
 const VIEW_KEY = 'dezzy.library.layout'
 
 /** Canciones de «Me gusta» para la tarjeta grande; se piden una vez por sesión. */
-let likedCache: { id: string; tracks: Track[] } | null = null
+let likedCache: { id: string; rev: number; tracks: Track[] } | null = null
 
 function readLayout(): 'grid' | 'list' {
   try {
@@ -109,31 +110,39 @@ export function LibraryScreen() {
   const liked = items.find((i) => LIKED.has(i.id)) ?? null
   const likedId = liked?.id ?? null
 
+  // Tras dar o quitar un me gusta se vuelve a pedir la lista (con un respiro para que YouTube la actualice).
+  const likesRev = useLikes((s) => s.rev)
   useEffect(() => {
     if (!likedId) return
-    if (likedCache?.id === likedId) {
-      setLikedTracks(likedCache.tracks)
-      return
-    }
+    if (likedCache?.id === likedId) setLikedTracks(likedCache.tracks)
+    if (likedCache?.id === likedId && likedCache.rev === likesRev) return
     let alive = true
-    void window.dezzy.music
-      .collection('playlist', likedId)
-      .then((r) => {
-        if (!r.ok) return
-        likedCache = { id: likedId, tracks: r.tracks }
-        if (alive) setLikedTracks(r.tracks)
-      })
-      .catch(() => {})
+    const rev = likesRev
+    const timer = setTimeout(
+      () => {
+        void window.dezzy.music
+          .collection('playlist', likedId)
+          .then((r) => {
+            if (!r.ok) return
+            likedCache = { id: likedId, rev, tracks: r.tracks }
+            if (alive) setLikedTracks(r.tracks)
+          })
+          .catch(() => {})
+      },
+      likedCache?.id === likedId ? 4000 : 0,
+    )
     return () => {
       alive = false
+      clearTimeout(timer)
     }
-  }, [likedId])
+  }, [likedId, likesRev])
 
-  const likedPreview = likedTracks.slice(0, 8)
+  const shownLiked = useMemo(() => (likedId === 'LM' ? mergeLiked(likedTracks) : likedTracks), [likedId, likedTracks, likesRev])
+  const likedPreview = shownLiked.slice(0, 8)
 
   async function playLiked() {
-    if (likedTracks.length) {
-      playTracks(likedTracks, 0, 'Me gusta')
+    if (shownLiked.length) {
+      playTracks(shownLiked, 0, 'Me gusta')
       return
     }
     if (!liked) return

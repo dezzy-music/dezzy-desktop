@@ -1,0 +1,665 @@
+/* Estilos de interfaz migrados desde Dezzy Android: Liquid Glass (Apple iOS 26) y Nothing OS (Glyph OLED). */
+
+@font-face {
+  font-family: 'NdotMatrix';
+  src: url('../assets/fonts/ndot_matrix.ttf') format('truetype');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'SpaceGrotesk';
+  src: url('../assets/fonts/space_grotesk.ttf') format('truetype');
+  font-weight: 300 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* ===========================
+   1. APPLE LIQUID GLASS (iOS 26 · Pro v2)
+   =========================== */
+
+.lg-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  overflow: hidden;
+  background: #060911;
+}
+
+.lg-backdrop-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+  image-rendering: auto;
+  transition: opacity 0.35s ease;
+}
+
+[data-theme='light'] .lg-backdrop {
+  background: #E9EFF8;
+}
+
+[data-pureblack='true'] .lg-backdrop {
+  background: #030408;
+}
+
+[data-interface='apple'] {
+  --lg-surface-rgb: 16, 20, 30;
+  --lg-edge-hi: light-dark(hsl(0 0% 100% / 0.90), hsl(0 0% 100% / calc(0.28 + var(--lg-rim, 0.46) * 0.85)));
+  --lg-edge-lo: light-dark(hsl(216 40% 85% / 0.72), hsl(194 95% 75% / calc(0.14 + var(--lg-rim, 0.46) * 0.34)));
+  --lg-border: light-dark(hsl(0 0% 100% / 0.78), hsl(0 0% 100% / calc(0.12 + var(--lg-rim, 0.46) * 0.28)));
+  --lg-fill-top: light-dark(hsl(0 0% 100% / 0.74), hsl(0 0% 100% / 0.08));
+  --lg-fill-bot: light-dark(hsl(216 45% 96% / 0.54), hsl(222 26% 11% / 0.38));
+}
+
+[data-interface='apple'][data-theme='light'] {
+  --lg-surface-rgb: 248, 251, 255;
+}
+
+[data-interface='apple'][data-pureblack='true'] {
+  --lg-surface-rgb: 6, 8, 14;
+  --lg-fill-top: hsl(0 0% 100% / 0.06);
+  --lg-fill-bot: hsl(224 30% 4% / 0.62);
+}
+
+[data-interface='apple'] body {
+  background: #060911;
+}
+
+[data-interface='apple'][data-theme='light'] body {
+  background: #E9EFF8;
+}
+
+[data-interface='apple'][data-pureblack='true'] body {
+  background: #030408;
+}
+
+[data-interface='apple'] .app {
+  isolation: isolate;
+  background: transparent;
+}
+
+/* Capa óptica moldeada GPU (sheen superior + cáustica inferior + bisel Fresnel 135°) */
+.lg-surface-layer {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--lg-radius, inherit);
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+}
+
+.lg-sheen,
+.lg-caustic,
+.lg-fresnel {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.lg-sheen {
+  background: linear-gradient(
+    180deg,
+    light-dark(hsl(0 0% 100% / 0.46), hsl(0 0% 100% / calc(0.08 + var(--lg-rim, 0.46) * 0.16))) 0%,
+    transparent 42%
+  );
+}
+
+.lg-surface-layer--subtle .lg-sheen {
+  opacity: 0.65;
+}
+
+.lg-caustic {
+  background: linear-gradient(
+    180deg,
+    transparent 64%,
+    light-dark(hsl(0 0% 100% / 0.28), hsl(196 100% 74% / calc(0.04 + var(--lg-rim, 0.46) * 0.10))) 100%
+  );
+}
+
+.lg-fresnel {
+  padding: 1px;
+  background: light-dark(
+    linear-gradient(180deg, hsl(0 0% 100% / 0.92), hsl(0 0% 100% / 0.28) 55%, hsl(216 100% 94% / 0.72)),
+    linear-gradient(
+      135deg,
+      hsl(0 0% 100% / calc(0.32 + var(--lg-rim, 0.46) * 0.72)) 0%,
+      hsl(193 100% 70% / calc(0.18 + var(--lg-rim, 0.46) * 0.42)) 24%,
+      hsl(0 0% 100% / 0.06) 52%,
+      hsl(34 100% 74% / calc(0.08 + var(--lg-rim, 0.46) * 0.22)) 78%,
+      hsl(195 100% 77% / calc(0.14 + var(--lg-rim, 0.46) * 0.34)) 100%
+    )
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
+/* Nivel 2: Paneles estructurales con alta claridad central y cero blur anidado */
+[data-interface='apple']:not([data-dezzy='true']) .panel:not(.side-lyrics) {
+  position: relative;
+  border-radius: 20px;
+  border: 0;
+  box-shadow: 0 8px 24px light-dark(rgba(15, 25, 45, 0.08), rgba(0, 0, 0, 0.26));
+  background: linear-gradient(180deg, var(--lg-fill-top), var(--lg-fill-bot));
+  backdrop-filter: blur(min(var(--lg-blur, 18px), 14px)) saturate(1.35);
+  --surface: transparent;
+  --surface-low: light-dark(rgba(255, 255, 255, 0.56), rgba(255, 255, 255, 0.045));
+  --surface-container: light-dark(rgba(255, 255, 255, 0.68), rgba(255, 255, 255, 0.07));
+  --surface-high: light-dark(rgba(255, 255, 255, 0.80), rgba(255, 255, 255, 0.11));
+  --surface-highest: light-dark(rgba(255, 255, 255, 0.90), rgba(255, 255, 255, 0.16));
+}
+
+/* Nivel 1: Cromo flotante primario (Reproductor y buscador) */
+[data-interface='apple']:not([data-dezzy='true']) .player,
+[data-interface='apple']:not([data-dezzy='true']) .appbar-search {
+  position: relative;
+  border: 0;
+  background: light-dark(
+    linear-gradient(180deg, hsl(0 0% 100% / 0.82), hsl(216 45% 96% / 0.66)),
+    linear-gradient(180deg, hsl(220 26% 16% / calc(0.42 + var(--lg-alpha, 0.28) * 0.5)), hsl(222 30% 9% / calc(0.56 + var(--lg-alpha, 0.28) * 0.45)))
+  );
+  backdrop-filter: blur(var(--lg-blur, 18px)) saturate(1.55) brightness(1.03);
+}
+
+[data-interface='apple']:not([data-dezzy='true']) .panel > :not(.lg-surface-layer),
+[data-interface='apple']:not([data-dezzy='true']) .player > :not(.lg-surface-layer),
+[data-interface='apple']:not([data-dezzy='true']) .appbar-search > :not(.lg-surface-layer) {
+  position: relative;
+  z-index: 1;
+}
+
+[data-interface='apple']:not([data-dezzy='true']) .player {
+  margin: 8px;
+  border-radius: 26px;
+  box-shadow:
+    0 12px 32px light-dark(rgba(16, 24, 48, 0.12), rgba(0, 0, 0, 0.42)),
+    0 2px 8px light-dark(rgba(16, 24, 48, 0.06), rgba(0, 0, 0, 0.24));
+}
+
+[data-interface='apple']:not([data-dezzy='true']) .appbar-search {
+  border-radius: 24px;
+  box-shadow: 0 4px 16px light-dark(rgba(16, 24, 48, 0.08), rgba(0, 0, 0, 0.28));
+}
+
+[data-interface='apple'] .appbar-home,
+[data-interface='apple'] .appbar-nav,
+[data-interface='apple'] .appbar-avatar {
+  background: light-dark(rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.09));
+  border: 1px solid var(--lg-border);
+  box-shadow: inset 0 1px 0 var(--lg-edge-hi);
+}
+
+[data-interface='apple'] .appbar-icon:hover {
+  background: light-dark(rgba(255, 255, 255, 0.65), rgba(255, 255, 255, 0.1));
+}
+
+[data-interface='apple'] .controls-buttons .play {
+  box-shadow:
+    0 4px 14px light-dark(rgba(10, 20, 40, 0.18), rgba(0, 0, 0, 0.42)),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+/* Nivel 1: Superficies flotantes (menús, diálogos, compartir, dispositivos) */
+[data-interface='apple'] .ctx-menu,
+[data-interface='apple'] .device-menu-pop,
+[data-interface='apple'] .devices-panel,
+[data-interface='apple'] .dialog,
+[data-interface='apple'] .sharesheet,
+[data-interface='apple'] .dzpop,
+[data-interface='apple'] .player-like-notice {
+  background: light-dark(
+    hsl(0 0% 100% / calc(0.74 + var(--lg-alpha, 0.28) * 0.22)),
+    hsl(220 26% 11% / calc(0.68 + var(--lg-alpha, 0.28) * 0.45))
+  );
+  backdrop-filter: blur(calc(var(--lg-blur, 18px) + 4px)) saturate(1.6) brightness(1.03);
+  border: 1px solid var(--lg-border);
+  border-radius: 22px;
+  box-shadow:
+    inset 0 1px 0 0 var(--lg-edge-hi),
+    inset 0 -1px 0 0 var(--lg-edge-lo),
+    0 16px 40px light-dark(rgba(16, 24, 48, 0.16), rgba(0, 0, 0, 0.48));
+}
+
+/* Nivel 3: Tarjetas y controles internos (zero-backdrop-filter para 60/120fps fluidos) */
+[data-interface='apple'] .card,
+[data-interface='apple'] .set-card,
+[data-interface='apple'] .theme-pick,
+[data-interface='apple'] .iface-pick,
+[data-interface='apple'] .viz-pick,
+[data-interface='apple'] .quality-pick,
+[data-interface='apple'] .slider-pick,
+[data-interface='apple'] .tp-card,
+[data-interface='apple'] .integ-card,
+[data-interface='apple'] .update-card {
+  border-radius: 18px;
+  border: 1px solid var(--lg-border);
+  background: light-dark(
+    linear-gradient(180deg, hsl(0 0% 100% / 0.78), hsl(216 40% 96% / 0.56)),
+    linear-gradient(180deg, hsl(0 0% 100% / 0.085), hsl(222 24% 12% / 0.45))
+  );
+  box-shadow:
+    inset 0 1px 0 0 light-dark(hsl(0 0% 100% / 0.90), hsl(0 0% 100% / 0.20)),
+    inset 0 -1px 0 0 light-dark(hsl(0 0% 0% / 0.05), hsl(0 0% 100% / 0.06)),
+    0 4px 14px light-dark(rgba(16, 24, 48, 0.07), rgba(0, 0, 0, 0.18));
+}
+
+[data-interface='apple'] .nav-item.on,
+[data-interface='apple'] .pill-tab,
+[data-interface='apple'] .btn-primary,
+[data-interface='apple'] .btn.filled,
+[data-interface='apple'] .btn.tonal {
+  border-radius: 999px;
+}
+
+[data-interface='apple'] .chip,
+[data-interface='apple'] .lib-chip {
+  border-radius: 999px;
+  border-color: var(--lg-border);
+  box-shadow: inset 0 1px 0 light-dark(hsl(0 0% 100% / 0.75), hsl(0 0% 100% / 0.16));
+}
+
+[data-interface='apple'] .qnow {
+  border-radius: 12px;
+  border: 1px solid var(--lg-border);
+  box-shadow: inset 0 1px 0 light-dark(hsl(0 0% 100% / 0.75), hsl(0 0% 100% / 0.18));
+}
+
+/* Acabado Apple Music en Reproduciendo (pantalla completa) y Mini reproductor */
+[data-interface='apple'] .np {
+  padding: 0 8px 8px;
+  background: transparent;
+}
+
+[data-interface='apple'] .dz {
+  border-radius: 22px;
+  border: 1px solid hsl(0 0% 100% / 0.22);
+  box-shadow:
+    inset 0 1px 0 hsl(0 0% 100% / 0.34),
+    0 20px 56px rgba(0, 0, 0, 0.5);
+}
+
+[data-interface='apple'] .svpill,
+[data-interface='apple'] .dzsplit {
+  background: hsl(0 0% 100% / 0.14);
+  border: 1px solid hsl(0 0% 100% / 0.24);
+  box-shadow: inset 0 1px 0 hsl(0 0% 100% / 0.32);
+  backdrop-filter: blur(16px) saturate(1.4);
+}
+
+[data-interface='apple'] .artcard {
+  border-radius: 20px;
+  border: 1px solid hsl(0 0% 100% / 0.24);
+}
+
+/* Barra Apple Music: engorda suavemente al pasar o arrastrar */
+[data-interface='apple'] .seek2 .seek-rest,
+[data-interface='apple'] .seek2 .seek-fill {
+  height: 6px;
+  border-radius: 999px;
+  transition: height 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-interface='apple'] .seek2:hover .seek-rest,
+[data-interface='apple'] .seek2:hover .seek-fill,
+[data-interface='apple'] .seek2:active .seek-rest,
+[data-interface='apple'] .seek2:active .seek-fill {
+  height: 9px;
+}
+
+[data-interface='apple'] .mini {
+  border-radius: 20px;
+  border: 1px solid hsl(0 0% 100% / 0.28);
+  box-shadow:
+    inset 0 1px 0 hsl(0 0% 100% / 0.42),
+    inset 0 -1px 0 hsl(195 100% 77% / 0.18),
+    0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+/* Tactile spring squish para controles Liquid Glass */
+[data-interface='apple'] button,
+[data-interface='apple'] .card,
+[data-interface='apple'] .nav-item,
+[data-interface='apple'] .pill-tab,
+[data-interface='apple'] .iface-pick {
+  transition: transform 170ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease, border-color 180ms ease;
+}
+
+[data-interface='apple'] button:active:not(:disabled),
+[data-interface='apple'] .card:active,
+[data-interface='apple'] .nav-item:active,
+[data-interface='apple'] .pill-tab:active,
+[data-interface='apple'] .iface-pick:active {
+  transform: scale(0.955);
+}
+
+/* Fallback sin desenfoque (zero-FBO cristal moldeado, nunca gris plano) */
+[data-interface='apple'][data-noblur='true'] .panel:not(.side-lyrics),
+[data-interface='apple'][data-noblur='true'] .player,
+[data-interface='apple'][data-noblur='true'] .appbar-search,
+[data-interface='apple'][data-noblur='true'] .ctx-menu,
+[data-interface='apple'][data-noblur='true'] .device-menu-pop,
+[data-interface='apple'][data-noblur='true'] .devices-panel,
+[data-interface='apple'][data-noblur='true'] .dialog,
+[data-interface='apple'][data-noblur='true'] .sharesheet,
+[data-interface='apple'][data-noblur='true'] .dzpop,
+[data-interface='apple'][data-noblur='true'] .player-like-notice,
+[data-interface='apple'][data-noblur='true'] .svpill,
+[data-interface='apple'][data-noblur='true'] .dzsplit {
+  backdrop-filter: none;
+  background: light-dark(
+    linear-gradient(180deg, rgba(255, 255, 255, 0.90), rgba(224, 234, 248, 0.84)),
+    linear-gradient(180deg, rgba(30, 36, 52, 0.90), rgba(16, 20, 32, 0.94))
+  );
+}
+
+[data-interface='apple'][data-noblur='true'][data-pureblack='true'] .panel:not(.side-lyrics),
+[data-interface='apple'][data-noblur='true'][data-pureblack='true'] .player,
+[data-interface='apple'][data-noblur='true'][data-pureblack='true'] .appbar-search {
+  background: linear-gradient(180deg, rgba(16, 20, 30, 0.92), rgba(7, 9, 14, 0.96));
+}
+
+[data-theme='light'][data-interface='apple'] .dzpop,
+[data-theme='light'][data-interface='apple'] .sharesheet,
+[data-theme='light'][data-interface='nothing'] .sharesheet {
+  color: var(--on-surface);
+}
+[data-theme='light'][data-interface='apple'] .dzpop.list button {
+  color: var(--on-surface);
+}
+[data-theme='light'][data-interface='apple'] .dzpop.list button:hover {
+  background: color-mix(in srgb, var(--on-surface) 8%, transparent);
+}
+[data-theme='light'][data-interface='apple'] .dzpop .range {
+  --fill: var(--primary);
+}
+[data-theme='light'][data-interface='apple'] .sharesheet .sharemsg,
+[data-theme='light'][data-interface='nothing'] .sharesheet .sharemsg {
+  color: var(--on-surface-variant);
+}
+
+.lg-preview-stage {
+  margin-top: 8px;
+  padding: 20px 16px;
+  border-radius: 16px;
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(50% 80% at 20% 25%, rgba(100, 210, 255, 0.45), transparent 65%),
+    radial-gradient(50% 80% at 80% 75%, rgba(242, 91, 208, 0.38), transparent 65%),
+    linear-gradient(120deg, #0c1220, #1a243a);
+  border: 1px solid var(--lg-border);
+}
+
+.lg-preview-label {
+  font-weight: 700;
+  font-size: 13px;
+  letter-spacing: 0.01em;
+  color: #ffffff;
+}
+
+/* ===========================
+   2. NOTHING OS (GLYPH OLED)
+   =========================== */
+
+.nothing-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-color: #000000;
+  background-image: radial-gradient(rgba(244, 244, 240, 0.085) 1.15px, transparent 1.15px);
+  background-size: 15px 15px;
+}
+
+[data-theme='light'] .nothing-backdrop {
+  background-color: #F2F2EC;
+  background-image: radial-gradient(rgba(18, 19, 22, 0.085) 1.15px, transparent 1.15px);
+  background-size: 15px 15px;
+}
+
+[data-interface='nothing'] {
+  --font: 'SpaceGrotesk', 'Poppins', 'Roboto', system-ui, sans-serif;
+  --font-display: 'NdotMatrix', 'SpaceGrotesk', system-ui, sans-serif;
+  --radius-s: 8px;
+  --radius-m: 12px;
+  --radius-l: 16px;
+  --radius-xl: 20px;
+}
+
+[data-interface='nothing'] body {
+  font-family: var(--font);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-interface='nothing']:not([data-dezzy='true']) .app {
+  isolation: isolate;
+  background: transparent;
+}
+
+[data-interface='nothing'] h1,
+[data-interface='nothing'] h2,
+[data-interface='nothing'] .brand-name,
+[data-interface='nothing'] .greeting,
+[data-interface='nothing'] .np-title,
+[data-interface='nothing'] .set-col h2 {
+  font-family: var(--font-display);
+  letter-spacing: 0.03em;
+}
+
+[data-interface='nothing']:not([data-dezzy='true']) .panel:not(.side-lyrics),
+[data-interface='nothing']:not([data-dezzy='true']) .player {
+  backdrop-filter: none !important;
+  box-shadow: none;
+  border: 1px solid var(--outline-variant);
+}
+
+[data-interface='nothing']:not([data-dezzy='true']) .panel:not(.side-lyrics) {
+  background: color-mix(in srgb, var(--surface-container) 92%, transparent);
+}
+
+[data-interface='nothing']:not([data-dezzy='true']) .player {
+  background: var(--surface-container);
+  margin: 8px;
+  border-radius: 20px;
+}
+
+[data-interface='nothing'] .ctx-menu,
+[data-interface='nothing'] .device-menu-pop,
+[data-interface='nothing'] .dialog,
+[data-interface='nothing'] .sharesheet {
+  backdrop-filter: none !important;
+  background: var(--surface-high);
+  border: 1px solid var(--outline);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+}
+
+[data-interface='nothing'] .card,
+[data-interface='nothing'] .set-card,
+[data-interface='nothing'] .theme-pick,
+[data-interface='nothing'] .iface-pick,
+[data-interface='nothing'] .viz-pick {
+  border: 1px solid var(--outline-variant);
+}
+
+[data-interface='nothing'] .nav-item.on {
+  background: rgba(215, 25, 32, 0.14);
+  border: 1px solid rgba(215, 25, 32, 0.48);
+  color: var(--on-surface);
+}
+
+[data-interface='nothing'] .player-play,
+[data-interface='nothing'] .btn-primary {
+  background: #D71920;
+  color: #FFFFFF;
+}
+
+/* ===========================
+   3. INTERFACE SELECTOR CARDS
+   =========================== */
+
+.iface-picks {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.iface-pick {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--surface-container);
+  border: 1.5px solid var(--outline-variant);
+  text-align: left;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.iface-pick:hover {
+  border-color: var(--outline);
+  background: var(--surface-high);
+}
+
+.iface-pick.on {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 12%, var(--surface-container));
+}
+
+.iface-mini {
+  width: 100%;
+  height: 54px;
+  border-radius: 10px;
+  position: relative;
+  overflow: hidden;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.iface-mini.normal {
+  background: linear-gradient(135deg, #1e1d26, #2b2936);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.iface-mini.normal .iface-mini-bar {
+  height: 10px;
+  width: 62%;
+  border-radius: 999px;
+  background: #d0bcff;
+}
+.iface-mini.normal .iface-mini-card {
+  height: 20px;
+  width: 100%;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.iface-mini.apple {
+  background:
+    radial-gradient(60% 70% at 20% 20%, rgba(100, 210, 255, 0.45), transparent 65%),
+    radial-gradient(60% 70% at 85% 75%, rgba(64, 156, 255, 0.38), transparent 65%),
+    #0b1120;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+}
+.iface-mini.apple .iface-mini-bar {
+  height: 10px;
+  width: 58%;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.85);
+  box-shadow: 0 2px 8px rgba(100, 210, 255, 0.45);
+}
+.iface-mini.apple .iface-mini-card {
+  height: 20px;
+  width: 100%;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.48);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+.iface-mini.nothing {
+  background-color: #000000;
+  background-image: radial-gradient(rgba(244, 244, 240, 0.22) 1px, transparent 1px);
+  background-size: 7px 7px;
+  border: 1px solid #30343c;
+}
+.iface-mini.nothing .iface-mini-bar {
+  height: 10px;
+  width: 50%;
+  border-radius: 999px;
+  background: #d71920;
+}
+.iface-mini.nothing .iface-mini-card {
+  height: 20px;
+  width: 100%;
+  border-radius: 6px;
+  background: #101114;
+  border: 1px solid rgba(244, 244, 240, 0.22);
+}
+
+.iface-pick-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 6px;
+}
+
+.iface-pick-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--on-surface);
+}
+
+.iface-pick-sub {
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--on-surface-variant);
+}
+
+.glass-intensity-pills {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.glass-intensity-pill {
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--surface-high);
+  border: 1px solid var(--outline-variant);
+  color: var(--on-surface-variant);
+}
+
+.glass-intensity-pill.on {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--on-primary);
+}
+
+.lg-sync-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--on-surface-variant);
+  padding-top: 2px;
+}
+
+@container (max-width: 620px) {
+  .iface-picks {
+    grid-template-columns: 1fr;
+  }
+}

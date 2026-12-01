@@ -195,17 +195,77 @@ export function dominantColor(src: string): Promise<string | null> {
 let applied = ''
 let dynamicSeed: string | null = null
 
+function nothingScheme(dark: boolean): Record<string, string> {
+  if (dark) {
+    return {
+      '--primary': '#D71920',
+      '--on-primary': '#FFFFFF',
+      '--primary-container': '#4F090C',
+      '--on-primary-container': '#FFDAD9',
+      '--secondary-container': '#17191D',
+      '--on-secondary-container': '#F4F4F0',
+      '--tertiary': '#F4F4F0',
+      '--surface': '#000000',
+      '--surface-low': '#0A0B0D',
+      '--surface-container': '#101114',
+      '--surface-high': '#17191D',
+      '--surface-highest': '#22252B',
+      '--on-surface': '#F4F4F0',
+      '--on-surface-variant': '#A8ADB8',
+      '--outline': '#434750',
+      '--outline-variant': '#262930',
+      '--success': '#9bd3a6',
+      '--error': '#FF5449',
+    }
+  }
+  return {
+    '--primary': '#D71920',
+    '--on-primary': '#FFFFFF',
+    '--primary-container': '#FFDAD9',
+    '--on-primary-container': '#5D0A0E',
+    '--secondary-container': '#E7E6DF',
+    '--on-secondary-container': '#121316',
+    '--tertiary': '#121316',
+    '--surface': '#F2F2EC',
+    '--surface-low': '#EAE9E2',
+    '--surface-container': '#E7E6DF',
+    '--surface-high': '#DFDED6',
+    '--surface-highest': '#D5D4CB',
+    '--on-surface': '#121316',
+    '--on-surface-variant': '#5A5D66',
+    '--outline': '#94969E',
+    '--outline-variant': '#CDCCC4',
+    '--success': '#2e7d4a',
+    '--error': '#BA1A1A',
+  }
+}
+
+const GLASS_PRESETS = {
+  subtle: { blur: '12px', alphaDark: '0.20', alphaLight: '0.64', rim: '0.30' },
+  pure: { blur: '18px', alphaDark: '0.28', alphaLight: '0.74', rim: '0.46' },
+  intense: { blur: '24px', alphaDark: '0.36', alphaLight: '0.84', rim: '0.64' },
+} as const
+
 function apply(): void {
   const s = settings()
   const dark = isDark(s)
   const seed = (s.dynamicColor && dynamicSeed) || paletteSeed(s.palette)
   const root = document.documentElement
   const dezzy = s.theme === 'dezzy'
-  const pureBlack = s.pureBlack && !dezzy
-  const key = `${seed}|${dark}|${pureBlack}`
+  const iface = s.interfaceTheme ?? 'normal'
+  const glassIntensity = s.glassIntensity ?? 'pure'
+  const preset = GLASS_PRESETS[glassIntensity] ?? GLASS_PRESETS.pure
+  const pureBlack = (s.pureBlack || iface === 'nothing') && !dezzy
+  const key = `${seed}|${dark}|${pureBlack}|${iface}`
   root.dataset.dezzy = String(dezzy)
+  root.dataset.interface = iface
+  root.dataset.glassIntensity = glassIntensity
+  root.dataset.pureblack = String(pureBlack)
   root.style.setProperty('--dz-blur', `${Math.max(0, Math.min(60, s.dzBlur))}px`)
   root.style.setProperty('--dz-op', String(Math.max(5, Math.min(90, s.dzOpacity)) / 100))
+  root.style.setProperty('--lg-blur', preset.blur)
+  root.style.setProperty('--lg-alpha', dark ? preset.alphaDark : preset.alphaLight)
+  root.style.setProperty('--lg-rim', preset.rim)
   root.dataset.theme = dark ? 'dark' : 'light'
   root.dataset.slider = s.slider
   root.dataset.noblur = String(s.disableBlur)
@@ -213,9 +273,9 @@ function apply(): void {
   if (key === applied) return
   applied = key
   root.classList.add('theme-anim')
-  // El tema por defecto en oscuro es el de theme.css, ajustado a mano.
-  const vars = seed === PALETTES[0][1] && dark && !pureBlack ? {} : schemeFrom(seed, dark, pureBlack)
-  for (const name of [...root.style].filter((p) => p.startsWith('--') && !p.startsWith('--dz-'))) root.style.removeProperty(name)
+  // Nothing OS usa su esquema técnico monocromo + rojo Bermellón sobre OLED o papel cálido.
+  const vars = iface === 'nothing' ? nothingScheme(dark) : seed === PALETTES[0][1] && dark && !pureBlack ? {} : schemeFrom(seed, dark, pureBlack)
+  for (const name of [...root.style].filter((p) => p.startsWith('--') && !p.startsWith('--dz-') && !p.startsWith('--lg-'))) root.style.removeProperty(name)
   for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v)
   window.setTimeout(() => root.classList.remove('theme-anim'), 450)
 }

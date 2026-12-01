@@ -3,9 +3,11 @@ import { dominantColor } from '../lib/palette'
 import { hiRes } from '../lib/art'
 import type { HomeResult, MusicSection } from '@shared/music'
 import { Card } from '../components/Card'
+import GlassIcons from '../components/GlassIcons'
 import { Icon } from '../components/Icon'
 import { openItem, playItem } from '../lib/open'
 import { isLinked, linkedProfile, useAccounts } from '../store/accounts'
+import { useSettings } from '../store/settings'
 import { DjHomeCard } from './Dj'
 import { useUi } from '../store/ui'
 
@@ -121,6 +123,13 @@ export function HomeScreen() {
     }
   }, [washArt])
 
+  const interfaceTheme = useSettings((s) => s.interfaceTheme)
+  const theme = useSettings((s) => s.theme)
+  const isLiquidGlass = interfaceTheme === 'apple' && theme !== 'dezzy'
+  const isLightGlass =
+    theme === 'light' ||
+    (theme === 'system' && typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: light)').matches)
+
   const openPage = useUi((s) => s.openPage)
   const pages = (
     <>
@@ -165,6 +174,45 @@ export function HomeScreen() {
         </div>
 
         <DjHomeCard />
+
+        {isLiquidGlass && (
+          <section className="lg-home-dock" aria-label="Herramientas de Dezzy">
+            <div className="lg-home-dock-head">
+              <b>Herramientas</b>
+              <small>Liquid Glass · Acceso directo</small>
+            </div>
+            <GlassIcons
+              items={[
+                { icon: <Icon name="auto_awesome" filled />, color: 'purple', label: 'DJ Dezzy', onClick: () => openPage('dj') },
+                { icon: <Icon name="public" filled />, color: 'teal', label: 'Mapa musical', onClick: () => openPage('map') },
+                { icon: <Icon name="leaderboard" filled />, color: 'orange', label: 'Rankings', onClick: () => openPage('rankings') },
+                { icon: <Icon name="insights" filled />, color: 'green', label: 'Estadísticas', onClick: () => openPage('stats') },
+                { icon: <Icon name="history_toggle_off" filled />, color: 'indigo', label: 'Tiempo', onClick: () => openPage('timemachine') },
+                { icon: <Icon name="download" filled />, color: 'blue', label: 'Descargas', onClick: () => openPage('downloads') },
+              ]}
+              size={64}
+              gap={44}
+              columns={6}
+              roundness={0.6}
+              refraction={0.8}
+              bevel={0.6}
+              dispersion={0}
+              frost={0.2}
+              shine={0.85}
+              tint="#dfdfdf"
+              tintOpacity={0.2}
+              iconColor="#ffffff"
+              plate="tilt"
+              tilt={30}
+              spread={0.5}
+              hover="press"
+              parallax={1}
+              labels="always"
+              intro
+              theme={isLightGlass ? 'light' : 'dark'}
+            />
+          </section>
+        )}
 
         {!isLinked(accounts) && (
           <div className="banner">

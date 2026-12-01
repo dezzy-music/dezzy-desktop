@@ -1,0 +1,257 @@
+/* Física de movimiento, inclinación, spotlight, brillo de borde y ondas táctiles
+   inspiradas en MagicBento, aplicadas EXCLUSIVAMENTE al tema Apple Liquid Glass. */
+
+[data-interface='apple']:not([data-dezzy='true']) {
+  --mb-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --mb-glow-rgb: 100, 210, 255;
+  --mb-glow-alpha: 0.82;
+  --mb-spot-alpha: 0.095;
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+  [data-interface='apple']:not([data-dezzy='true']) {
+    --mb-spring: linear(
+      0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 17.7%, 1.017 20.6%, 1.077 24%,
+      1.094 27%, 1.087 30.6%, 1.013 43.2%, 0.991 51.5%, 1.002 68.5%, 1
+    );
+  }
+}
+
+/* ── Entrada escalonada con resorte ──────────────────────────────────────────── */
+@keyframes mb-enter {
+  from {
+    opacity: 0;
+    transform: perspective(900px) translate3d(0, 14px, 0) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: perspective(900px) translate3d(0, 0, 0) scale(1);
+  }
+}
+
+[data-interface='apple']:not([data-dezzy='true']) .mb-reveal {
+  animation: mb-enter 540ms var(--mb-spring) var(--mb-delay, 0ms) backwards;
+}
+
+/* ── Tarjetas y bloques interactivos con inclinación 3D + magnetismo ─────────── */
+[data-interface='apple']:not([data-dezzy='true']) :is(
+  .card,
+  .quick-tile,
+  .set-card,
+  .theme-pick,
+  .iface-pick,
+  .viz-pick,
+  .dj-vibe,
+  .dj-home,
+  .dj-lock-card,
+  .dj-prov,
+  .tm-hero,
+  .tm-polaroid,
+  .hero-main,
+  .hero-side-card,
+  .lg-preview-stage
+) {
+  position: relative;
+  will-change: transform;
+  transform:
+    perspective(900px)
+    rotateX(var(--mb-rx, 0deg))
+    rotateY(var(--mb-ry, 0deg))
+    translate3d(var(--mb-tx, 0px), var(--mb-ty, 0px), 0)
+    scale(var(--mb-press, 1));
+  transition: background-color 180ms ease, border-color 180ms ease, box-shadow 220ms ease;
+}
+
+[data-interface='apple']:not([data-dezzy='true']) .tm-polaroid {
+  transform:
+    perspective(900px)
+    rotateX(var(--mb-rx, 0deg))
+    rotateY(var(--mb-ry, 0deg))
+    translate3d(var(--mb-tx, 0px), var(--mb-ty, 0px), 0)
+    rotate(var(--r, 0deg))
+    scale(var(--mb-press, 1));
+}
+
+[data-interface='apple']:not([data-dezzy='true']) .tm-polaroid:hover,
+[data-interface='apple']:not([data-dezzy='true']) .tm-polaroid:focus-visible {
+  transform:
+    perspective(900px)
+    rotateX(var(--mb-rx, 0deg))
+    rotateY(var(--mb-ry, 0deg))
+    translate3d(var(--mb-tx, 0px), var(--mb-ty, 0px), 0)
+    rotate(0deg)
+    scale(calc(var(--mb-press, 1) * 1.04));
+}
+
+/* Evita que :active de interfaces.css pelee con el spring de JS */
+[data-interface='apple']:not([data-dezzy='true']) :is(.card, .iface-pick, .theme-pick, .viz-pick, .quick-tile, .set-card):active {
+  transform:
+    perspective(900px)
+    rotateX(var(--mb-rx, 0deg))
+    rotateY(var(--mb-ry, 0deg))
+    translate3d(var(--mb-tx, 0px), var(--mb-ty, 0px), 0)
+    scale(var(--mb-press, 0.978));
+}
+
+[data-interface='apple']:not([data-dezzy='true']) .card-cover img,
+[data-interface='apple']:not([data-dezzy='true']) .thumb img {
+  transition: transform 420ms var(--mb-spring);
+}
+
+/* ── Resorte táctil para botones, chips, filas y pestañas ────────────────────── */
+[data-interface='apple']:not([data-dezzy='true']) :is(
+  .btn:not(.bx),
+  .chip,
+  .lib-chip,
+  .pill-tab,
+  .nav-item,
+  .iconbtn,
+  .appbar-icon,
+  .appbar-home,
+  .controls-buttons button,
+  .player-extra button,
+  .lib-row,
+  .track-row,
+  .dj-row,
+  .qrow,
+  .dl-row:not(.dl-head),
+  .tabs-m3 button,
+  .seg button
+) {
+  transform: scale(var(--mb-press, 1));
+  transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease, filter 180ms ease, box-shadow 200ms ease;
+}
+
+/* ── Borde luminoso de proximidad (::before) ─────────────────────────────────── */
+[data-interface='apple']:not([data-dezzy='true']) :is(
+  .panel,
+  .player,
+  .appbar-search,
+  .card,
+  .quick-tile,
+  .set-card,
+  .theme-pick,
+  .iface-pick,
+  .viz-pick,
+  .dj-vibe,
+  .dj-home,
+  .dj-lock-card,
+  .dj-prov,
+  .dj-side,
+  .dj-ask,
+  .lg-home-dock,
+  .tm-hero,
+  .tm-polaroid,
+  .hero-main,
+  .hero-side-card,
+  .lg-preview-stage,
+  .ctx-menu,
+  .device-menu-pop,
+  .dialog,
+  .sharesheet
+)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  z-index: 3;
+  background: radial-gradient(
+    260px circle at var(--mb-x, -9999px) var(--mb-y, -9999px),
+    rgba(var(--mb-glow-rgb), calc(var(--mb-near, 0) * var(--mb-glow-alpha))),
+    rgba(var(--mb-glow-rgb), calc(var(--mb-near, 0) * 0.14)) 46%,
+    transparent 74%
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  opacity: calc(var(--mb-near, 0) > 0.01 ? 1 : 0);
+  transition: opacity 200ms ease;
+}
+
+/* ── Spotlight radial del cursor + onda de choque al hacer clic (::after) ────── */
+[data-interface='apple']:not([data-dezzy='true']) :is(
+  .card,
+  .quick-tile,
+  .set-card,
+  .theme-pick,
+  .iface-pick,
+  .viz-pick,
+  .dj-vibe,
+  .dj-home,
+  .dj-lock-card,
+  .dj-prov,
+  .dj-side,
+  .dj-ask,
+  .lg-home-dock,
+  .tm-hero,
+  .tm-polaroid,
+  .hero-main,
+  .hero-side-card,
+  .lg-preview-stage,
+  .ctx-menu,
+  .device-menu-pop,
+  .dialog,
+  .sharesheet
+)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 3;
+  background:
+    radial-gradient(
+      280px circle at var(--mb-x, -9999px) var(--mb-y, -9999px),
+      rgba(var(--mb-glow-rgb), calc(var(--mb-hot, 0) * var(--mb-spot-alpha))),
+      transparent 72%
+    ),
+    radial-gradient(
+      circle at var(--mb-wx, 50%) var(--mb-wy, 50%),
+      transparent calc(var(--mb-wr, 0px) - 24px),
+      rgba(var(--mb-glow-rgb), var(--mb-wa, 0)) var(--mb-wr, 0px),
+      transparent calc(var(--mb-wr, 0px) + 18px)
+    );
+}
+
+/* Paneles principales con LiquidGlassLayer: el spotlight vive entre el vidrio (z:0) y el texto (z:1) */
+[data-interface='apple']:not([data-dezzy='true']) :is(.panel, .player, .appbar-search)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(
+      340px circle at var(--mb-x, -9999px) var(--mb-y, -9999px),
+      rgba(var(--mb-glow-rgb), calc(var(--mb-hot, 0) * var(--mb-spot-alpha) * 0.78)),
+      transparent 72%
+    ),
+    radial-gradient(
+      circle at var(--mb-wx, 50%) var(--mb-wy, 50%),
+      transparent calc(var(--mb-wr, 0px) - 26px),
+      rgba(var(--mb-glow-rgb), var(--mb-wa, 0)) var(--mb-wr, 0px),
+      transparent calc(var(--mb-wr, 0px) + 20px)
+    );
+}
+
+/* ── Respeto estricto a preferencia de movimiento reducido ────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  [data-interface='apple']:not([data-dezzy='true']) .mb-reveal {
+    animation: none !important;
+  }
+  [data-interface='apple']:not([data-dezzy='true']) :is(
+    .card, .quick-tile, .set-card, .theme-pick, .iface-pick, .viz-pick,
+    .dj-vibe, .dj-home, .dj-lock-card, .dj-prov, .tm-hero, .tm-polaroid,
+    .hero-main, .hero-side-card, .lg-preview-stage, .btn, .chip, .lib-chip
+  ) {
+    transform: none !important;
+  }
+  [data-interface='apple']:not([data-dezzy='true']) *::before,
+  [data-interface='apple']:not([data-dezzy='true']) *::after {
+    --mb-wa: 0;
+  }
+}

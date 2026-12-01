@@ -13,7 +13,9 @@ import type { Types } from 'youtubei.js'
 type InnerTubeClient = Types.InnerTubeClient
 import { MEDIA_SCHEME, VIDEO_ID_RE, type AudioQuality, type StreamInfo } from '@shared/music'
 import { evalInSandbox, mintPoToken, resetBotGuard, resetPoToken } from './potoken'
+import { innertubeFetch } from './innertubeFetch'
 import { backgroundResponse } from './appearance'
+import { artworkResponse } from './artwork'
 
 /** Orden de clientes: el primero es el que funciona hoy; los demás, por si YouTube cambia. */
 const CLIENTS: InnerTubeClient[] = ['TV_SIMPLY', 'YTMUSIC', 'MWEB', 'IOS']
@@ -82,6 +84,8 @@ let session: { yt: Promise<Innertube>; createdAt: number } | null = null
 const cache = new Map<string, Resolved>()
 const inFlight = new Map<string, Promise<Resolved>>()
 
+Platform.shim.fetch = innertubeFetch
+
 Platform.shim.eval = async (data, env) => {
   const props: string[] = []
   if (env.n) props.push(`n: exportedVars.nFunction(${JSON.stringify(env.n)})`)
@@ -92,7 +96,11 @@ Platform.shim.eval = async (data, env) => {
 /** Sesión anónima de streaming (visitorData real del servidor + reproductor para descifrar). */
 function streamingSession(): Promise<Innertube> {
   if (!session || Date.now() - session.createdAt > SESSION_TTL_MS) {
-    const yt = withTimeout(Innertube.create({ retrieve_player: true, generate_session_locally: false }), SESSION_TIMEOUT_MS, 'crear la sesión')
+    const yt = withTimeout(
+      Innertube.create({ retrieve_player: true, generate_session_locally: false, fetch: innertubeFetch }),
+      SESSION_TIMEOUT_MS,
+      'crear la sesión',
+    )
     yt.catch(() => {
       if (session?.yt === yt) session = null
     })
@@ -242,12 +250,14 @@ async function sessionAndToken(): Promise<{ yt: Innertube; pot: string }> {
 }
 
 async function resolveFresh(videoId: string, retried = false): Promise<Resolved> {
+  const started = Date.now()
   const { yt, pot } = await sessionAndToken()
   const errors: string[] = []
   const attempt = async (client: InnerTubeClient): Promise<Resolved | null> => {
     try {
       const resolved = await tryClient(yt, videoId, client, pot)
       if (resolved) {
+        console.info(`[dezzy-media] ${videoId} resuelto con ${client} en ${Date.now() - started} ms · ${resolved.codec} ${resolved.kbps} kbps`)
         lastWinner = client
         return resolved
       }
@@ -260,6 +270,7 @@ async function resolveFresh(videoId: string, retried = false): Promise<Resolved>
   const resolved = await raceClients(orderedClients(), attempt)
   if (resolved) return resolved
   if (!retried) {
+    console.warn(`[dezzy-media] ${videoId} sin audio en el primer intento; se rehace la sesión`, errors.join('; '))
     // Token o sesión caducados (o BotGuard colgado): se rehacen una vez.
     resetStreaming(looksStuck(errors))
     return resolveFresh(videoId, true)
@@ -296,8 +307,9 @@ interface ResolvedVideo {
   expiresAt: number
 }
 const videoCache = new Map<string, ResolvedVideo>()
-
 const videoInFlight = new Map<string, Promise<ResolvedVideo>>()
+const VIDEO_COOLDOWN_MS = 2_500
+const videoCooldown = new Map<string, number>()
 
 async function tryVideoClient(
   yt: Innertube,
@@ -345,16 +357,26 @@ async function resolveVideoFresh(videoId: string, maxHeight: number, retried = f
  * calidad, el fundido y la normalización no cambian). Se elige la mayor altura ≤ maxHeight.
  * El reproductor pide varios rangos casi a la vez al empezar: todos comparten una resolución.
  */
-async function resolveVideo(videoId: string, maxHeight: number): Promise<ResolvedVideo> {
+async function resolveVideo(videoId: string, maxHeight: number, force = false): Promise<ResolvedVideo> {
   const key = `${videoId}@${maxHeight}`
-  const cached = videoCache.get(key)
-  if (cached && Date.now() < cached.expiresAt) return cached
+  if (force) {
+    videoCache.delete(key)
+    probeTrust.clear()
+  } else {
+    const cached = videoCache.get(key)
+    if (cached && Date.now() < cached.expiresAt) return cached
+  }
   let pending = videoInFlight.get(key)
   if (!pending) {
     pending = withTimeout(resolveVideoFresh(videoId, maxHeight), RESOLVE_DEADLINE_MS, 'resolver el vídeo')
       .then((r) => {
+        videoCooldown.delete(key)
         videoCache.set(key, r)
         return r
+      })
+      .catch((error) => {
+        videoCooldown.set(key, Date.now() + VIDEO_COOLDOWN_MS)
+        throw error
       })
       .finally(() => videoInFlight.delete(key))
     videoInFlight.set(key, pending)
@@ -362,24 +384,106 @@ async function resolveVideo(videoId: string, maxHeight: number): Promise<Resolve
   return pending
 }
 
-async function serveVideo(videoId: string, maxHeight: number, range: string): Promise<Response> {
+/**
+ * Trozo por petición a YouTube. Una sola petición larga (`bytes=0-`) YouTube la estrangula a ~1×
+ * tiempo real y el videoclip vivía atascado; en trozos cada petición va a toda velocidad.
+ * Al reproductor se le da igualmente UNA respuesta continua (los trozos encadenados): si se le
+ * contesta con un trozo más corto de lo pedido, Chromium cree que el vídeo se acabó.
+ */
+const VIDEO_CHUNK = 2 * 1024 * 1024
+
+export async function serveVideo(videoId: string, maxHeight: number, range: string): Promise<Response> {
+  const key = `${videoId}@${maxHeight}`
+  if ((videoCooldown.get(key) ?? 0) > Date.now()) {
+    return new Response(null, { status: 503 })
+  }
   let resolved = await resolveVideo(videoId, maxHeight)
-  let upstream = await fetchWithHeadersTimeout(resolved.url, range)
-  if (upstream.status === 403 || upstream.status === 410) {
-    await upstream.body?.cancel()
-    videoCache.delete(`${videoId}@${maxHeight}`)
-    resolved = await resolveVideo(videoId, maxHeight)
-    upstream = await fetchWithHeadersTimeout(resolved.url, range)
+  let refreshed = false
+  const fetchRange = async (r: string): Promise<Response> => {
+    for (let i = 0; i < 2; i++) {
+      try {
+        const up = await fetchWithHeadersTimeout(resolved.url, r)
+        if ((up.status !== 403 && up.status !== 410) || refreshed) return up
+        // URL caducada: se resuelve otra vez (una sola) y se sigue desde el mismo byte.
+        await up.body?.cancel()
+      } catch (error) {
+        if (refreshed) {
+          videoCache.delete(key)
+          videoCooldown.set(key, Date.now() + VIDEO_COOLDOWN_MS)
+          throw error
+        }
+      }
+      refreshed = true
+      resolved = await resolveVideo(videoId, maxHeight, true)
+    }
+    throw new Error('No se pudo obtener el rango de vídeo')
   }
-  const headers = new Headers()
-  for (const name of ['content-length', 'content-range']) {
-    const value = upstream.headers.get(name)
-    if (value) headers.set(name, value)
+  const headers = new Headers({ 'content-type': resolved.mime, 'accept-ranges': 'bytes', 'access-control-allow-origin': '*' })
+  const passthrough = (up: Response): Response => {
+    for (const name of ['content-length', 'content-range']) {
+      const value = up.headers.get(name)
+      if (value) headers.set(name, value)
+    }
+    headers.set('content-type', resolved.mime)
+    return new Response(up.body, { status: up.status, headers })
   }
-  headers.set('content-type', resolved.mime)
-  headers.set('accept-ranges', 'bytes')
-  headers.set('access-control-allow-origin', '*')
-  return new Response(upstream.body, { status: upstream.status, headers })
+
+  const m = /^bytes=(\d+)-(\d*)$/.exec(range.trim())
+  if (!m) return passthrough(await fetchRange(range))
+  const start = Number(m[1])
+  const wanted = m[2] ? Number(m[2]) : Infinity
+  const first = await fetchRange(`bytes=${start}-${Math.min(wanted, start + VIDEO_CHUNK - 1)}`)
+  const total = Number(/\/(\d+)\s*$/.exec(first.headers.get('content-range') ?? '')?.[1] ?? NaN)
+  if (first.status !== 206 || !first.body || !Number.isFinite(total)) return passthrough(first)
+  const end = Math.min(wanted, total - 1)
+
+  let pos = start
+  let reader = first.body.getReader()
+  // El siguiente trozo se pide en cuanto empieza el actual: así no hay pausa entre trozos.
+  let chunkEnd = Math.min(end, start + VIDEO_CHUNK - 1)
+  let ahead: Promise<Response | null> | null = null
+  const prefetch = (): void => {
+    ahead = chunkEnd < end ? fetchRange(`bytes=${chunkEnd + 1}-${Math.min(end, chunkEnd + VIDEO_CHUNK)}`).catch(() => null) : null
+  }
+  const dropAhead = (): void => {
+    void ahead?.then((r) => r?.body?.cancel())
+    ahead = null
+  }
+  prefetch()
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (!done) {
+          pos += value.byteLength
+          controller.enqueue(value)
+          return
+        }
+        if (pos > end) return controller.close()
+        // Si el trozo llegó entero se usa el pedido por adelantado; si llegó corto, se pide desde donde quedó.
+        let next = pos === chunkEnd + 1 && ahead ? await ahead : null
+        if (!next) {
+          dropAhead()
+          next = await fetchRange(`bytes=${pos}-${Math.min(end, pos + VIDEO_CHUNK - 1)}`)
+        }
+        if (next.status !== 206 || !next.body) {
+          await next.body?.cancel()
+          return controller.error(new Error(`vídeo: trozo ${next.status}`))
+        }
+        chunkEnd = Math.min(end, pos + VIDEO_CHUNK - 1)
+        reader = next.body.getReader()
+        prefetch()
+      }
+    },
+    // El reproductor salta o cierra: se cortan también las peticiones a YouTube.
+    cancel: () => {
+      dropAhead()
+      return reader.cancel()
+    },
+  })
+  headers.set('content-length', String(end - start + 1))
+  headers.set('content-range', `bytes ${start}-${end}/${total}`)
+  return new Response(body, { status: 206, headers })
 }
 
 /**
@@ -472,6 +576,7 @@ export function handleMediaScheme(): void {
     const { host, pathname, searchParams } = new URL(request.url)
     const videoId = pathname.replace(/^\//, '')
     if (host === 'bg') return backgroundResponse(videoId, request.headers.get('Range'))
+    if (host === 'art') return artworkResponse(searchParams.get('u'))
     if (host === 'video' && VIDEO_ID_RE.test(videoId)) {
       const h = Number(searchParams.get('h'))
       const maxHeight = [360, 480, 720, 1080].includes(h) ? h : 720
@@ -509,10 +614,14 @@ export async function trackResponse(videoId: string, rangeHeader: string | null)
   try {
     upstream = await fetchUpstream(videoId, range, false)
   } catch (error) {
-    // YouTube no contestó a la URL guardada: se resuelve otra (otro servidor) una vez.
-    if ((error as Error)?.name !== 'AbortError') throw error
-    console.warn('[dezzy-media] sin respuesta; se resuelve de nuevo', videoId)
-    upstream = await fetchUpstream(videoId, range, true)
+    // YouTube no contestó a la URL guardada (timeout o fallo de DNS/red): se resuelve otra vez.
+    console.warn('[dezzy-media] fallo al leer stream; se resuelve de nuevo', videoId, (error as Error)?.message ?? error)
+    try {
+      upstream = await fetchUpstream(videoId, range, true)
+    } catch (retryError) {
+      cache.delete(videoId)
+      throw retryError
+    }
   }
   if (upstream.status === 403 || upstream.status === 410) {
     await upstream.body?.cancel()

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { AboutInfo, DesktopPrefs, DesktopState, IntegrationsState, ReleaseNote, ShortcutId } from '@shared/desktop'
 import { Icon } from '../components/Icon'
+import { LastFmIcon, ListenBrainzIcon } from '../components/BrandIcons'
 import { desktopState, eventToKeys, keysLabel, onDesktopState, setCapturing, setDesktopState } from '../lib/desktopBridge'
 
 // ── Piezas comunes ─────────────────────────────────────────────────────────────
@@ -180,12 +181,12 @@ export function ShortcutsPanel() {
 
 // ── Integraciones ──────────────────────────────────────────────────────────────
 
-function IntegCard({ icon, title, status, children, action }: { icon: string; title: string; status: ReactNode; children?: ReactNode; action?: ReactNode }) {
+function IntegCard({ icon, title, status, children, action }: { icon: ReactNode; title: string; status: ReactNode; children?: ReactNode; action?: ReactNode }) {
   return (
     <article className="integ-card">
       <header>
         <span className="integ-icon">
-          <Icon name={icon} />
+          {typeof icon === 'string' ? <Icon name={icon} /> : icon}
         </span>
         <div className="set-text">
           <b>{title}</b>
@@ -235,7 +236,7 @@ export function IntegrationsPanel() {
       </IntegCard>
 
       <IntegCard
-        icon="radio"
+        icon={<LastFmIcon size={22} />}
         title="Last.fm"
         status={
           !s.lastfm.available
@@ -263,7 +264,7 @@ export function IntegrationsPanel() {
       </IntegCard>
 
       <IntegCard
-        icon="hearing"
+        icon={<ListenBrainzIcon size={22} />}
         title="ListenBrainz"
         status={s.listenbrainz.user ? `Conectado como ${s.listenbrainz.user}` : 'Pega tu token de usuario'}
         action={

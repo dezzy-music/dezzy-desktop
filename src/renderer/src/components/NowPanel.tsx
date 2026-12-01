@@ -7,6 +7,7 @@ import { useSettings } from '../store/settings'
 import { useUi } from '../store/ui'
 import { CanvasVideo } from './Canvas'
 import { Icon } from './Icon'
+import { LiquidGlassLayer } from './LiquidGlassLayer'
 import { useMenu } from './Menu'
 import { Thumb } from './Section'
 
@@ -38,6 +39,7 @@ export function NowPanel({ tabs }: { tabs?: ReactNode } = {}) {
 
   return (
     <aside className="panel now-panel" aria-label="Reproduciendo">
+      <LiquidGlassLayer borderRadius={20} />
       {tabs}
       <header className="queue-head">
         <h2 className="now-panel-title">{track?.album || 'Reproduciendo'}</h2>

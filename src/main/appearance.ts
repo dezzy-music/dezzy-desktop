@@ -8,6 +8,7 @@ import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, rmS
 import { extname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import type { BackgroundResult } from '@shared/desktop'
+import { fetchPinterest, isPinterestUrl } from './pinterest'
 
 const MIME: Record<string, string> = {
   jpg: 'image/jpeg',
@@ -57,6 +58,10 @@ export async function pickBackground(kind: 'image' | 'video'): Promise<Backgroun
 
 /** Descarga una imagen o un video desde una URL https. */
 export async function backgroundFromUrl(raw: string): Promise<BackgroundResult> {
+  if (isPinterestUrl(raw)) {
+    const pin = await fetchPinterest(raw)
+    return pin.ok ? store(pin.bytes, pin.ext, pin.name) : pin
+  }
   let url: URL
   try {
     url = new URL(raw.trim())

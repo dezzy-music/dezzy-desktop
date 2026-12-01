@@ -1,4 +1,5 @@
 import { Innertube, YTNodes } from 'youtubei.js'
+import { innertubeFetch } from '../innertubeFetch'
 import type { AccountProfile } from '@shared/accounts'
 
 /**
@@ -18,7 +19,7 @@ export async function youtubeProfile(
     connectedAt: Date.now(),
   }
   try {
-    const yt = await Innertube.create({ cookie, retrieve_player: false })
+    const yt = await Innertube.create({ cookie, retrieve_player: false, fetch: innertubeFetch })
     const info = await yt.account.getInfo()
     const active = info.contents?.contents.filterType(YTNodes.AccountItem).find((item) => item.is_selected)
     if (active) {

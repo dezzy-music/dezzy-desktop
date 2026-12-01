@@ -1,10 +1,78 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { MusicItem } from '@shared/music'
 import { Avatar } from '../components/Brand'
+import {
+  AppleMusicIcon,
+  DeezerIcon,
+  SoundCloudIcon,
+  SpotifyIcon,
+  TidalIcon,
+  YouTubeMusicIcon,
+} from '../components/BrandIcons'
 import { Icon } from '../components/Icon'
 import { LinkPanel } from '../components/LinkPanel'
 import { isLinked, linkedProfile, useAccounts } from '../store/accounts'
 import { useUi } from '../store/ui'
+
+interface WelcomePlatformSpec {
+  id: 'yt' | 'sp' | 'dz' | 'sc' | 'am' | 'td'
+  name: string
+  subtitle: string
+  gradient: string
+  accent: string
+  icon: ReactNode
+}
+
+const PLATFORMS: WelcomePlatformSpec[] = [
+  {
+    id: 'yt',
+    name: 'YouTube Music',
+    subtitle: 'Tu inicio, mixes y videoclips',
+    gradient: 'linear-gradient(135deg, #4A1010 0%, #2E1414 55%, #1C1A1A 100%)',
+    accent: '#FFFFFF',
+    icon: <YouTubeMusicIcon size={18} />,
+  },
+  {
+    id: 'sp',
+    name: 'Spotify',
+    subtitle: 'Playlists, me gusta y artistas',
+    gradient: 'linear-gradient(135deg, #0F3D22 0%, #162B1D 55%, #1C1A1A 100%)',
+    accent: '#1ED760',
+    icon: <SpotifyIcon size={18} />,
+  },
+  {
+    id: 'dz',
+    name: 'Deezer',
+    subtitle: 'Favoritas, playlists e ISRC preciso',
+    gradient: 'linear-gradient(135deg, #3A1554 0%, #241333 55%, #1C1A1A 100%)',
+    accent: '#A238FF',
+    icon: <DeezerIcon size={18} />,
+  },
+  {
+    id: 'sc',
+    name: 'SoundCloud',
+    subtitle: 'Tus Me gusta, remixes y sets',
+    gradient: 'linear-gradient(135deg, #4F2009 0%, #2E180F 55%, #1C1A1A 100%)',
+    accent: '#FF5500',
+    icon: <SoundCloudIcon size={18} />,
+  },
+  {
+    id: 'am',
+    name: 'Apple Music',
+    subtitle: 'Canciones y listas de tu cuenta Apple',
+    gradient: 'linear-gradient(135deg, #4E0E1D 0%, #2D121A 55%, #1C1A1A 100%)',
+    accent: '#FA243C',
+    icon: <AppleMusicIcon size={18} />,
+  },
+  {
+    id: 'td',
+    name: 'Tidal',
+    subtitle: 'Pistas favoritas, playlists y álbumes',
+    gradient: 'linear-gradient(135deg, #0D2F3B 0%, #132127 55%, #1C1A1A 100%)',
+    accent: '#00FFFF',
+    icon: <TidalIcon size={18} />,
+  },
+]
 
 interface Tile {
   key: string
@@ -135,6 +203,32 @@ export function WelcomeScreen() {
       </section>
 
       <section className="panel welcome-accounts" aria-labelledby="welcome-title">
+        <div className="welcome-platforms" aria-label="Plataformas compatibles en el ecosistema Dezzy">
+          {PLATFORMS.map((pl) => {
+            const connected =
+              (pl.id === 'yt' && accounts.youtube !== null) ||
+              (pl.id === 'sp' && accounts.spotify !== null)
+            return (
+              <div
+                key={pl.id}
+                className={`wpl-card${connected ? ' connected' : ''}`}
+                style={{ background: pl.gradient, borderColor: connected ? pl.accent : undefined }}
+              >
+                <span className="wpl-ico" style={{ color: pl.accent }}>
+                  {pl.icon}
+                </span>
+                <div className="wpl-text">
+                  <b>{pl.name}</b>
+                  <small>{pl.subtitle}</small>
+                </div>
+                <span className={`wpl-pill${connected ? ' on' : ''}`}>
+                  {connected ? 'Conectada' : 'Ecosistema'}
+                </span>
+              </div>
+            )
+          })}
+        </div>
+
         {linked ? (
           <>
             <h2 id="welcome-title">Todo listo</h2>

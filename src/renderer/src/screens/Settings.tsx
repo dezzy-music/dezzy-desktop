@@ -7,18 +7,20 @@ import { useUi, type SettingsSection } from '../store/ui'
 import { AppearancePanel, DownloadsPanel, PlayerPanel } from './SettingsPanels'
 import { AboutPanel, IntegrationsPanel, ShortcutsPanel, WindowsPanel } from './SettingsDesktop'
 import { DjPanel } from './SettingsDj'
+import { LogsPanel } from './SettingsLogs'
 
 type SectionId = SettingsSection
 
 const SECTIONS: { id: SectionId; label: string; icon: string; soon?: boolean; keys: string }[] = [
   { id: 'link', label: 'Móvil vinculado', icon: 'phonelink', keys: 'cuenta vincular desvincular código qr sincronizar' },
-  { id: 'appearance', label: 'Apariencia', icon: 'palette', keys: 'tema oscuro claro dezzy style fondo cristal paleta color icono letras canvas desenfoque negro' },
+  { id: 'appearance', label: 'Apariencia', icon: 'palette', keys: 'tema oscuro claro dezzy style nothing apple liquid glass glyph oled fondo cristal paleta color icono letras canvas desenfoque negro' },
   { id: 'player', label: 'Reproductor y audio', icon: 'tune', keys: 'calidad audio salida normalizar volumen fundido crossfade videoclip' },
   { id: 'dj', label: 'DJ', icon: 'graphic_eq', keys: 'dj dezzy voz gemini cerebro clave elevenlabs openai locutor personalidad estilo' },
   { id: 'downloads', label: 'Descargas', icon: 'download', keys: 'carpeta formato calidad espacio' },
   { id: 'shortcuts', label: 'Atajos', icon: 'keyboard', keys: 'teclado teclas combinaciones' },
   { id: 'integrations', label: 'Integraciones', icon: 'extension', keys: 'discord last.fm scrobble spotify youtube' },
   { id: 'windows', label: 'Windows', icon: 'desktop_windows', keys: 'ventana inicio bandeja avisos notificaciones' },
+  { id: 'logs', label: 'Registros', icon: 'terminal', keys: 'logs registros depuración errores consola reproducción fallos copiar diagnóstico' },
   { id: 'about', label: 'Acerca de', icon: 'info', keys: 'versión actualizar licencias' },
 ]
 
@@ -180,6 +182,11 @@ export function SettingsScreen() {
       {section === 'windows' && (
         <div className="settings-main scroll">
           <WindowsPanel />
+        </div>
+      )}
+      {section === 'logs' && (
+        <div className="settings-main logs-main">
+          <LogsPanel />
         </div>
       )}
       {section === 'about' && (

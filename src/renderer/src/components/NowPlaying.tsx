@@ -1,5 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode, type WheelEvent as ReactWheelEvent } from 'react'
-import { hiRes } from '../lib/art'
+import { hiRes, safeArtUrl } from '../lib/art'
+import {
+  clearCustomLyrics,
+  getCustomLyrics,
+  getLyricsOffsetMs,
+  lyricsToRawText,
+  readLyricsScale,
+  saveLyricsScale,
+  setCustomLyrics,
+  setLyricsOffsetMs,
+} from '../lib/lyricsStudio'
+import { romanizeLine } from '../lib/romanize'
 import type { LyricLine, LyricsResult, Track } from '@shared/music'
 import { openArtistByName } from '../lib/open'
 import { dominantColor } from '../lib/palette'
@@ -8,35 +19,14 @@ import { audioTime, currentTrack, formatTime, usePlayer } from '../store/player'
 import { useSettings, type Settings } from '../store/settings'
 import { useUi } from '../store/ui'
 import { Icon } from './Icon'
+import { CodecMatrixModal } from './CodecMatrixModal'
+import { EditLyricsDialog, LYRIC_LANGS, LyricsStudioPanel, SearchLyricsDialog } from './LyricsStudioBar'
 import { playerToolsMenu, trackMenu, useMenu } from './Menu'
 import { ShareSheet } from './ShareSheet'
 import { VideoPane } from './VideoPane'
 import { Visualizer } from './Visualizer'
 import { DevicesButton } from './DevicesPanel'
 import { Range } from './Layout'
-
-const SCALE_KEY = 'dezzy.lyrics.scale'
-
-/** Idiomas de la traducción de la letra. */
-const LANGS: [string, string][] = [
-  ['es', 'Español'],
-  ['en', 'Inglés'],
-  ['pt', 'Portugués'],
-  ['fr', 'Francés'],
-  ['it', 'Italiano'],
-  ['de', 'Alemán'],
-  ['ja', 'Japonés'],
-  ['ko', 'Coreano'],
-]
-
-function readScale(): number {
-  try {
-    const v = Number(localStorage.getItem(SCALE_KEY))
-    return v >= 0.7 && v <= 1.6 ? v : 1
-  } catch {
-    return 1
-  }
-}
 
 /** Reproduciendo a pantalla completa (boceto B): toda la ventana, como la pantalla completa de Spotify. */
 export function NowPlaying() {
@@ -95,7 +85,7 @@ export function NowPlaying() {
   return (
     <div className="np np-b" role="dialog" aria-label="Reproduciendo" style={style}>
       <div className="dz">
-        {disableBlur || !track.thumbnail ? (
+        {disableBlur || mode === 'video' || !track.thumbnail ? (
           <div className="dz-flat" />
         ) : (
           <img className="dz-blur" src={hiRes(track.thumbnail, 226)} alt="" referrerPolicy="no-referrer" />
@@ -128,14 +118,22 @@ export function NowPlaying() {
             ) : (
               <div className="artcard">
                 {track.thumbnail ? (
-                  <img src={hiRes(track.thumbnail, 1080)} alt="" referrerPolicy="no-referrer" />
+                  <img src={safeArtUrl(track.thumbnail, 1080) ?? hiRes(track.thumbnail, 1080)} alt="" referrerPolicy="no-referrer" />
                 ) : (
                   <Icon name="music_note" size={96} />
                 )}
               </div>
             )}
           </div>
-          {showLyrics && <Lyrics track={track} onLines={setLines} onShare={() => useUi.getState().openShare('lyrics', lines)} />}
+          {showLyrics && (
+            <Lyrics
+              track={track}
+              onLines={setLines}
+              onShare={(selectedLines, translatedLines) =>
+                useUi.getState().openShare('lyrics', lines, selectedLines, translatedLines)
+              }
+            />
+          )}
         </div>
 
         <div className="dzbottom">
@@ -163,9 +161,14 @@ export function NowPlaying() {
           <div className="dzctl">
             <span className="dzq">
               {p.stream && (
-                <span className="q">
+                <button
+                  type="button"
+                  className="q q-btn"
+                  title="Matrix de Códec y Ecualizador DSP"
+                  onClick={() => useUi.getState().setCodecMatrix(true)}
+                >
                   {p.stream.codec} • {p.stream.kbps} kbps
-                </span>
+                </button>
               )}
             </span>
             <div className="dztrans">
@@ -224,17 +227,29 @@ function useTint(thumbnail: string | null | undefined): string | null {
   return tint
 }
 
-/** Visualizador y «Compartir», que se pueden abrir desde Reproduciendo o desde el menú «Más» de arriba. */
+/** Visualizador, Matrix de Códec/DSP y «Compartir», accesibles desde Reproduciendo o la barra inferior. */
 export function PlayerOverlays() {
   const track = usePlayer(currentTrack)
   const share = useUi((s) => s.share)
   const visualizer = useUi((s) => s.visualizer)
   const tint = useTint(share || visualizer ? track?.thumbnail : undefined) ?? '#3a2a2b'
-  if (!track) return null
   return (
     <>
-      {share && <ShareSheet track={track} tint={tint} lines={share.lines} initial={share.kind} onClose={() => useUi.getState().closeShare()} />}
-      {visualizer && <Visualizer track={track} tint={tint} onClose={() => useUi.getState().setVisualizer(false)} />}
+      <CodecMatrixModal />
+      {track && share && (
+        <ShareSheet
+          track={track}
+          tint={tint}
+          lines={share.lines}
+          selectedLines={share.selectedLines}
+          translatedLines={share.translatedLines}
+          initial={share.kind}
+          onClose={() => useUi.getState().closeShare()}
+        />
+      )}
+      {track && visualizer && (
+        <Visualizer track={track} tint={tint} onClose={() => useUi.getState().setVisualizer(false)} />
+      )}
     </>
   )
 }
@@ -457,24 +472,63 @@ function activeLine(lines: LyricLine[], t: number): number {
   return ans
 }
 
-export function Lyrics({ track, onLines, onShare }: { track: Track; onLines(lines: LyricLine[] | null): void; onShare(): void }) {
+export function Lyrics({
+  track,
+  onLines,
+  onShare,
+}: {
+  track: Track
+  onLines(lines: LyricLine[] | null): void
+  onShare(selectedLines?: string[], translatedLines?: string[] | null): void
+}) {
   const lang = useSettings((s) => s.translateLang)
   const setSetting = useSettings((s) => s.set)
   const [langOpen, setLangOpen] = useState(false)
+  const [studioOpen, setStudioOpen] = useState(false)
+  const [editOpen, setEditOpen] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [selectMode, setSelectMode] = useState(false)
+  const [selectedIdx, setSelectedIdx] = useState<number[]>([])
   const [translated, setTranslated] = useState<{ key: string; lines: string[] } | 'loading' | 'error' | null>(null)
   const langRef = useRef<HTMLSpanElement>(null)
   const align = useSettings((s) => s.lyricsAlign)
   const anim = useSettings((s) => s.lyricsAnim)
+  const lyricsBlur = useSettings((s) => s.lyricsBlur)
+  const lyricsRomanize = useSettings((s) => s.lyricsRomanize)
   const position = usePlayer((s) => s.position)
   const seek = usePlayer((s) => s.seek)
   const [state, setState] = useState<LyricsState>({ status: 'loading' })
-  const [scale, setScale] = useState(readScale)
+  const [scale, setScale] = useState(readLyricsScale)
+  const key = track.videoId ?? `${track.title}|${track.artists}`
+  const [offsetMs, setOffsetMs] = useState(() => getLyricsOffsetMs(key))
   const box = useRef<HTMLDivElement>(null)
   const userScroll = useRef(0)
-  const key = track.videoId ?? `${track.title}|${track.artists}`
+
+  const loadTrackLyrics = (force = false) => {
+    const custom = !force ? getCustomLyrics(key) : null
+    if (custom) {
+      setState({ status: 'done', result: custom })
+      return
+    }
+    setState({ status: 'loading' })
+    window.dezzy.music
+      .lyrics(track, force ? { force: true } : undefined)
+      .catch(() => null)
+      .then((result) => setState({ status: 'done', result: result ?? { ok: false, message: 'Letras no encontradas' } }))
+  }
 
   useEffect(() => {
+    setOffsetMs(getLyricsOffsetMs(key))
+    setSelectMode(false)
+    setSelectedIdx([])
     let alive = true
+    const custom = getCustomLyrics(key)
+    if (custom) {
+      setState({ status: 'done', result: custom })
+      return () => {
+        alive = false
+      }
+    }
     setState({ status: 'loading' })
     window.dezzy.music
       .lyrics(track)
@@ -490,7 +544,8 @@ export function Lyrics({ track, onLines, onShare }: { track: Track; onLines(line
   const result = state.status === 'done' && state.result.ok ? state.result : null
   const synced = result?.synced ?? null
   const plainLines = useMemo(() => (result && !synced ? (result.plain ?? '').split(/\r?\n/) : []), [result, synced])
-  const active = synced ? activeLine(synced, position + 0.2) : -1
+  const offsetSec = offsetMs / 1000
+  const active = synced ? activeLine(synced, position + 0.2 + offsetSec) : -1
 
   useEffect(() => onLines(synced), [synced, onLines])
 
@@ -520,40 +575,95 @@ export function Lyrics({ track, onLines, onShare }: { track: Track; onLines(line
     }
   }, [trKey, sourceLines, lang])
   const tr = translated && typeof translated === 'object' && translated.key === trKey ? translated.lines : null
-  const langName = LANGS.find(([c]) => c === lang)?.[1]
-  const trLine = (i: number, text: string): ReactNode =>
-    tr?.[i] && tr[i].toLowerCase() !== text.toLowerCase() ? <small className="ly-tr">{tr[i]}</small> : null
+  const langName = LYRIC_LANGS.find(([c]) => c === lang)?.[1]
+  const extraLine = (i: number, text: string): ReactNode => {
+    const rom = lyricsRomanize && text ? romanizeLine(text) : null
+    const trText = tr?.[i] && tr[i].toLowerCase() !== text.toLowerCase() ? tr[i] : null
+    if (!rom && !trText) return null
+    return (
+      <>
+        {rom && <small className="ly-rom">{rom}</small>}
+        {trText && <small className="ly-tr">{trText}</small>}
+      </>
+    )
+  }
 
   // La línea activa se centra, salvo si el usuario acaba de hacer scroll (3 s).
   useEffect(() => {
-    if (active < 0 || Date.now() - userScroll.current < 3000) return
+    if (active < 0 || selectMode || Date.now() - userScroll.current < 3000) return
     const el = box.current?.querySelector<HTMLElement>(`[data-i="${active}"]`)
     const c = box.current
     if (!el || !c) return
     c.scrollTo({ top: el.offsetTop - c.clientHeight * 0.4, behavior: anim === 'none' ? 'auto' : 'smooth' })
-  }, [active, anim])
+  }, [active, anim, selectMode])
+
+  const updateScale = (next: number) => {
+    const clamped = Math.min(1.6, Math.max(0.7, Math.round(next * 10) / 10))
+    setScale(clamped)
+    saveLyricsScale(clamped)
+  }
 
   function onWheel(e: ReactWheelEvent) {
     if (e.ctrlKey) {
-      const next = Math.min(1.6, Math.max(0.7, scale + (e.deltaY < 0 ? 0.1 : -0.1)))
-      setScale(next)
-      try {
-        localStorage.setItem(SCALE_KEY, String(next))
-      } catch {
-        // Sin almacenamiento: el tamaño vuelve al normal la próxima vez.
-      }
+      updateScale(scale + (e.deltaY < 0 ? 0.1 : -0.1))
       return
     }
     userScroll.current = Date.now()
   }
 
+  const toggleSelectLine = (idx: number, text: string) => {
+    if (!text.trim()) return
+    setSelectedIdx((prev) => {
+      if (prev.includes(idx)) return prev.filter((i) => i !== idx)
+      if (prev.length >= 6) {
+        useUi.getState().showToast('Máximo 6 versos por tarjeta')
+        return prev
+      }
+      return [...prev, idx].sort((a, b) => a - b)
+    })
+  }
+
+  const shareLines = () => {
+    if (selectMode && selectedIdx.length > 0) {
+      const pickedOrig = selectedIdx.map((i) => sourceLines[i] ?? '').filter(Boolean)
+      const pickedTrans = tr ? selectedIdx.map((i) => tr[i] ?? '') : null
+      onShare(pickedOrig, pickedTrans)
+      setSelectMode(false)
+      setSelectedIdx([])
+      return
+    }
+    const start = Math.max(0, active >= 0 ? active : 0)
+    const fallbackOrig = sourceLines.slice(start, start + 4).filter(Boolean)
+    const fallbackTrans = tr ? tr.slice(start, start + 4) : null
+    onShare(fallbackOrig, fallbackTrans)
+  }
+
+  const copyAll = () => {
+    const body = sourceLines.filter(Boolean).join('\n')
+    if (!body) return
+    void navigator.clipboard.writeText(body).then(() => useUi.getState().showToast('Letra copiada'))
+  }
+
   return (
-    <div className="dzlyr" style={{ '--ly-scale': scale, textAlign: align } as CSSProperties} data-anim={anim}>
+    <div
+      className={`dzlyr${lyricsBlur ? '' : ' no-blur'}${selectMode ? ' selecting' : ''}`}
+      style={{ '--ly-scale': scale, textAlign: align } as CSSProperties}
+      data-anim={anim}
+    >
       <div className="lh" style={{ justifyContent: align === 'center' ? 'center' : align === 'right' ? 'flex-end' : undefined }}>
         <span className={`chip${synced ? ' on' : ''}`}>
           <Icon name="graphic_eq" size={16} />
           {synced ? 'Sincronizada' : 'Sin sincronizar'}
         </span>
+        <button
+          type="button"
+          className={`chip${studioOpen ? ' on' : ''}`}
+          aria-expanded={studioOpen}
+          onClick={() => setStudioOpen((v) => !v)}
+        >
+          <Icon name="tune" size={16} />
+          Estudio
+        </button>
         <span className="dzsplit-wrap" ref={langRef}>
           <button
             className={`chip${lang ? ' on' : ''}`}
@@ -567,7 +677,7 @@ export function Lyrics({ track, onLines, onShare }: { track: Track; onLines(line
           </button>
           {langOpen && (
             <div className="dzpop list lang" role="menu" aria-label="Traducir a">
-              {LANGS.map(([code, name]) => (
+              {LYRIC_LANGS.map(([code, name]) => (
                 <button
                   key={code}
                   role="menuitemradio"
@@ -586,36 +696,127 @@ export function Lyrics({ track, onLines, onShare }: { track: Track; onLines(line
             </div>
           )}
         </span>
-        <button className="chip" disabled={!synced} title={synced ? undefined : 'Hace falta letra sincronizada'} onClick={onShare}>
-          <Icon name="ios_share" size={16} />
-          Compartir letra
+        <button
+          type="button"
+          className={`chip${selectMode ? ' on' : ''}`}
+          disabled={!result || sourceLines.length === 0}
+          onClick={() => {
+            setSelectMode((v) => !v)
+            setSelectedIdx([])
+          }}
+        >
+          <Icon name="checklist" size={16} />
+          {selectMode ? (selectedIdx.length ? `${selectedIdx.length} elegidos` : 'Cancelar') : 'Elegir versos'}
         </button>
-        <small>Ctrl + rueda: tamaño</small>
+        <button className="chip" disabled={!result || sourceLines.length === 0} onClick={shareLines}>
+          <Icon name="ios_share" size={16} />
+          {selectMode && selectedIdx.length > 0 ? `Compartir (${selectedIdx.length})` : 'Compartir letra'}
+        </button>
       </div>
+
+      {studioOpen && (
+        <LyricsStudioPanel
+          offsetMs={offsetMs}
+          scale={scale}
+          hasLyrics={Boolean(result && sourceLines.length > 0)}
+          translateLang={lang}
+          onOffsetChange={(nextMs) => setOffsetMs(setLyricsOffsetMs(key, nextMs))}
+          onScaleChange={updateScale}
+          onEdit={() => setEditOpen(true)}
+          onRefetch={() => {
+            clearCustomLyrics(key)
+            void window.dezzy.music.clearLyricsCache(key)
+            loadTrackLyrics(true)
+            useUi.getState().showToast('Rebuscando letra…')
+          }}
+          onSearchManual={() => setSearchOpen(true)}
+          onToggleTranslate={() => setLangOpen(true)}
+          onCopy={copyAll}
+          onClearCache={() => {
+            clearCustomLyrics(key)
+            setOffsetMs(0)
+            void window.dezzy.music.clearLyricsCache(key)
+            loadTrackLyrics(true)
+            useUi.getState().showToast('Caché de letra limpiada')
+          }}
+        />
+      )}
+
       <div className="lybox scroll" ref={box} onWheel={onWheel} onPointerDown={() => (userScroll.current = Date.now())}>
         {state.status === 'loading' && <p className="ly-msg">Buscando la letra…</p>}
         {state.status === 'done' && !result && <p className="ly-msg">No hay letra para esta canción.</p>}
         {synced &&
           synced.map((line, i) => {
             const cls = i === active ? 'now' : i < active ? 'past' : Math.abs(i - active) === 1 ? 'near' : ''
+            const sel = selectedIdx.includes(i) ? ' sel' : ''
             const end = synced[i + 1]?.time ?? line.time + 6
-            return i === active && line.text ? (
-              <ActiveLine key={i} index={i} line={line} end={end} translation={trLine(i, line.text)} onClick={() => seek(line.time)} />
+            return i === active && line.text && !selectMode ? (
+              <ActiveLine
+                key={i}
+                index={i}
+                line={line}
+                end={end}
+                offsetSec={offsetSec}
+                translation={extraLine(i, line.text)}
+                onClick={() => seek(line.time)}
+              />
             ) : (
-              <p key={i} data-i={i} className={`ly ${cls}${line.text ? '' : ' gap'}`} onClick={() => seek(line.time)}>
+              <p
+                key={i}
+                data-i={i}
+                className={`ly ${cls}${sel}${line.text ? '' : ' gap'}`}
+                onClick={() => (selectMode ? toggleSelectLine(i, line.text) : seek(line.time))}
+              >
                 {line.text || '♪'}
-                {line.text ? trLine(i, line.text) : null}
+                {line.text ? extraLine(i, line.text) : null}
               </p>
             )
           })}
-        {plainLines.map((text, i) => (
-          <p key={i} className="ly plain">
-            {text || ' '}
-            {text ? trLine(i, text) : null}
-          </p>
-        ))}
+        {plainLines.map((text, i) => {
+          const sel = selectedIdx.includes(i) ? ' sel' : ''
+          return (
+            <p
+              key={i}
+              className={`ly plain${sel}`}
+              onClick={() => selectMode && toggleSelectLine(i, text)}
+            >
+              {text || ' '}
+              {text ? extraLine(i, text) : null}
+            </p>
+          )
+        })}
         {result && <small className="ly-src">Letra: {result.source}</small>}
       </div>
+
+      {editOpen && (
+        <EditLyricsDialog
+          title={track.title}
+          initialText={lyricsToRawText(result)}
+          onClose={() => setEditOpen(false)}
+          onSave={(rawText) => {
+            const saved = setCustomLyrics(key, rawText)
+            if (saved) {
+              setState({ status: 'done', result: saved })
+              useUi.getState().showToast('Letra guardada')
+            } else {
+              clearCustomLyrics(key)
+              loadTrackLyrics(true)
+            }
+          }}
+        />
+      )}
+
+      {searchOpen && (
+        <SearchLyricsDialog
+          track={track}
+          onClose={() => setSearchOpen(false)}
+          onPick={(picked) => {
+            setCustomLyrics(key, lyricsToRawText(picked))
+            setState({ status: 'done', result: picked })
+            useUi.getState().showToast(`Letra aplicada (${picked.source})`)
+          }}
+        />
+      )}
     </div>
   )
 }
@@ -628,12 +829,14 @@ function ActiveLine({
   index,
   line,
   end,
+  offsetSec = 0,
   translation,
   onClick,
 }: {
   index: number
   line: LyricLine
   end: number
+  offsetSec?: number
   translation?: ReactNode
   onClick(): void
 }) {
@@ -654,7 +857,7 @@ function ActiveLine({
     const dur = Math.max(0.6, Math.min(end - line.time, words.length * 0.6 + 1))
     let raf = 0
     const frame = () => {
-      const p = Math.min(1, Math.max(0, (audioTime() - line.time) / dur))
+      const p = Math.min(1, Math.max(0, (audioTime() + offsetSec - line.time) / dur))
       const els = ref.current?.querySelectorAll<HTMLElement>('.w')
       els?.forEach((el, i) => {
         const [a, b] = spans[i]
@@ -664,7 +867,7 @@ function ActiveLine({
     }
     raf = requestAnimationFrame(frame)
     return () => cancelAnimationFrame(raf)
-  }, [line.time, end, spans, words.length])
+  }, [line.time, end, offsetSec, spans, words.length])
 
   return (
     <p ref={ref} data-i={index} className="ly now" onClick={onClick}>

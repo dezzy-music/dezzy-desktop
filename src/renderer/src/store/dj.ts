@@ -444,7 +444,7 @@ export const useDj = create<DjStore>((set, get) => ({
         let query = request
         if (get().setup?.brain) {
           const q = await window.dezzy.dj.write(
-            `El usuario de una app de música ha pedido: '${request}'. Devuelve ÚNICAMENTE los términos de búsqueda ideales (género, artista o ambiente) para buscar canciones en YouTube Music. Sin comillas ni explicaciones.`,
+            `El usuario de una app de música ha pedido: '${request}'. Devuelve ÚNICAMENTE los términos de búsqueda ideales (género, artista o ambiente) para buscar playlists en YouTube Music. Nunca repitas palabras genéricas como 'vibra', 'vibe', 'mood' o 'mix': tradúcelas a géneros o ambientes concretos. Sin comillas ni explicaciones.`,
             false,
             40,
           )

@@ -12,10 +12,11 @@ function apply(s: IconStyle): void {
   set('iconBg', s.bg.toUpperCase())
   set('iconFg', s.fg.toUpperCase())
   set('iconAc', s.ac.toUpperCase())
+  set('iconFinish', s.finish)
 }
 
 /**
- * Ajustes › Apariencia › Icono (boceto B «Galería»): las 16 combinaciones de forma y paleta y,
+ * Ajustes › Apariencia › Icono (boceto B «Galería»): las 22 combinaciones de forma y paleta y,
  * debajo, «Colores propios» con barras de tono y de luz. Cambia al momento la ventana, la barra
  * de tareas, la bandeja, el mini reproductor y los accesos directos de Windows.
  */
@@ -35,7 +36,7 @@ export function IconSettings() {
             {SHAPE_LABEL[style.shape]} · {pal >= 0 ? ICON_PALETTES[pal].name : 'Personalizado'}. Ventana, barra de tareas, bandeja y menú Inicio.
           </small>
         </div>
-        <button className="icon-btn" onClick={() => apply({ shape: 'd', ...ICON_PALETTES[0] })} title="Volver al icono original" aria-label="Restablecer el icono">
+        <button className="icon-btn" onClick={() => apply({ shape: 'd', ...ICON_PALETTES[0], finish: ICON_PALETTES[0].finish ?? 'solid' })} title="Volver al icono original" aria-label="Restablecer el icono">
           <Icon name="restart_alt" />
         </button>
       </div>
@@ -43,7 +44,7 @@ export function IconSettings() {
       <div className="icon-gal" role="radiogroup" aria-label="Icono de la app">
         {SHAPES.flatMap((shape) =>
           ICON_PALETTES.map((p) => {
-            const cell: IconStyle = { shape, bg: p.bg, fg: p.fg, ac: p.ac }
+            const cell: IconStyle = { shape, bg: p.bg, fg: p.fg, ac: p.ac, finish: p.finish ?? 'solid' }
             const on = style.shape === shape && pal >= 0 && ICON_PALETTES[pal] === p
             return (
               <button key={shape + p.name} role="radio" aria-checked={on} aria-label={`${SHAPE_LABEL[shape]}, ${p.name}`} title={`${SHAPE_LABEL[shape]} · ${p.name}`} className={`icon-cell${on ? ' on' : ''}`} onClick={() => apply(cell)}>
@@ -62,9 +63,9 @@ export function IconSettings() {
         </button>
         {open && (
           <div className="icon-bars">
-            <ColorBars label="Fondo" value={style.bg} onChange={(bg) => apply({ ...style, bg })} />
-            <ColorBars label={isD ? 'Letra' : 'Estrella'} value={style.fg} onChange={(fg) => apply({ ...style, fg })} />
-            <ColorBars label={isD ? 'Play' : 'Centro'} value={style.ac} onChange={(ac) => apply({ ...style, ac })} />
+            <ColorBars label="Fondo" value={style.bg} onChange={(bg) => apply({ ...style, bg, finish: 'solid' })} />
+            <ColorBars label={isD ? 'Letra' : 'Estrella'} value={style.fg} onChange={(fg) => apply({ ...style, fg, finish: 'solid' })} />
+            <ColorBars label={isD ? 'Play' : 'Centro'} value={style.ac} onChange={(ac) => apply({ ...style, ac, finish: 'solid' })} />
           </div>
         )}
       </div>

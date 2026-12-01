@@ -9,6 +9,32 @@ function formatTime(seconds: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 
+function syncMiniTheme(): void {
+  try {
+    const raw = JSON.parse(localStorage.getItem('dezzy.settings') ?? '{}') as {
+      interfaceTheme?: string
+      theme?: string
+      disableBlur?: boolean
+      glassIntensity?: string
+      pureBlack?: boolean
+    }
+    const root = document.documentElement
+    root.dataset.interface = raw.interfaceTheme ?? 'normal'
+    root.dataset.glassIntensity = raw.glassIntensity ?? 'pure'
+    root.dataset.noblur = String(Boolean(raw.disableBlur))
+    root.dataset.pureblack = String(Boolean(raw.pureBlack))
+    const dark =
+      raw.theme === 'light'
+        ? false
+        : raw.theme === 'system'
+          ? window.matchMedia('(prefers-color-scheme: dark)').matches
+          : true
+    root.dataset.theme = dark ? 'dark' : 'light'
+  } catch {
+    // Sin almacenamiento: se mantiene el aspecto por defecto.
+  }
+}
+
 /** Mini reproductor: barra (340×88) o tarjeta con la letra; doble clic cambia de tamaño. */
 export function MiniPlayer() {
   const [s, setS] = useState<MiniState | null>(null)
@@ -17,9 +43,17 @@ export function MiniPlayer() {
 
   useEffect(() => {
     document.documentElement.classList.add('mini-root')
+    syncMiniTheme()
+    const onStorage = (e: StorageEvent) => {
+      if (!e.key || e.key === 'dezzy.settings') syncMiniTheme()
+    }
+    window.addEventListener('storage', onStorage)
     const off = window.dezzy.mini.onState(setS)
     cmd('ready')
-    return off
+    return () => {
+      window.removeEventListener('storage', onStorage)
+      off()
+    }
   }, [cmd])
 
   useEffect(() => {

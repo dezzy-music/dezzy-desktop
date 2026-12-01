@@ -53,6 +53,18 @@ export type CollectionResult =
       subtitle: string
       thumbnail: string | null
       tracks: Track[]
+      /** Cursor opaco para cargar más pistas bajo demanda (null cuando no quedan más). */
+      cursor?: string | null
+      /** Total reportado por el proveedor, si lo conoce. */
+      totalCount?: number | null
+    }
+  | { ok: false; message: string }
+
+export type CollectionPageResult =
+  | {
+      ok: true
+      tracks: Track[]
+      cursor: string | null
     }
   | { ok: false; message: string }
 
@@ -104,6 +116,17 @@ export interface LyricLine {
 export type LyricsResult =
   | { ok: true; synced: LyricLine[] | null; plain: string | null; source: string }
   | { ok: false; message: string }
+
+export interface LyricsCandidate {
+  id: string
+  provider: string
+  title: string
+  artist: string
+  duration: number | null
+  synced: LyricLine[] | null
+  plain: string | null
+  preview: string
+}
 
 export type AudioQuality = 'auto' | 'high' | 'low' | 'max'
 

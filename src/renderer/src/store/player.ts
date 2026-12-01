@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { mediaUrl, type StreamInfo, type Track } from '@shared/music'
+import { EQ_FREQUENCIES, useDsp } from './dsp'
 import { settings, useSettings } from './settings'
 
 export type PlayerStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'error'
@@ -182,39 +183,227 @@ audio.preload = 'auto'
 let rate = 1
 
 export function setRateNudge(value: number): void {
-  // ±1 % no se oye; más, con corrección de tono, sonaba «acuoso».
-  rate = Math.min(1.01, Math.max(0.99, value))
+  // Zona muerta ±0.005 y límite ±1 % para evitar fluctuaciones de tono.
+  const clamped = Math.min(1.01, Math.max(0.99, value))
+  rate = Math.abs(clamped - 1) < 0.005 ? 1 : clamped
   audio.preservesPitch = rate === 1
   if (Math.abs(audio.playbackRate - rate) > 0.0001 && audio.playbackRate < 2) audio.playbackRate = rate
 }
-// El audio puede pasar por Web Audio (saltar silencio); el esquema de medios responde con CORS.
+// El audio puede pasar por Web Audio (DSP, EQ, saltar silencio); el esquema de medios responde con CORS.
 audio.crossOrigin = 'anonymous'
 
-/* ── Salida: volumen, normalización, dispositivo y Web Audio ── */
+/* ── Salida: volumen, normalización, dispositivo y Web Audio DSP ── */
 
 let normGain = 1
+let normRampTimer: number | null = null
 /** Fundido entre canciones: 0–1, multiplica el volumen. */
 let fadeGain = 1
 /** Música más baja mientras habla el DJ: 0–1, multiplica el volumen. */
 let duckGain = 1
 let duckTimer: number | null = null
-let graph: { ctx: AudioContext; gain: GainNode; analyser: AnalyserNode } | null = null
 
-function buildGraph(): void {
-  if (graph) return
+interface DspGraph {
+  ctx: AudioContext
+  gain: GainNode
+  analyser: AnalyserNode
+  eqFilters: BiquadFilterNode[]
+  bassFilter: BiquadFilterNode
+  muffledFilter: BiquadFilterNode
+  dryGain: GainNode
+  wetGain: GainNode
+  outGain: GainNode
+  limiter: DynamicsCompressorNode
+  vocalSplitter: ChannelSplitterNode
+  vocalMerger: ChannelMergerNode
+  vocalLGainL: GainNode
+  vocalRGainL: GainNode
+  vocalLGainR: GainNode
+  vocalRGainR: GainNode
+}
+
+let graph: DspGraph | null = null
+
+function buildImpulseResponse(ctx: AudioContext, seconds = 1.6, decay = 2.6): AudioBuffer {
+  const rateHz = ctx.sampleRate
+  const length = Math.max(1, Math.floor(rateHz * seconds))
+  const buffer = ctx.createBuffer(2, length, rateHz)
+  for (let ch = 0; ch < 2; ch++) {
+    const data = buffer.getChannelData(ch)
+    for (let i = 0; i < length; i++) {
+      const env = Math.pow(1 - i / length, decay)
+      data[i] = (Math.random() * 2 - 1) * env * 0.45
+    }
+  }
+  return buffer
+}
+
+function applyDspParams(): void {
+  if (!graph) return
+  const d = useDsp.getState()
+  const now = graph.ctx.currentTime
+
+  // 1. Ecualizador paramétrico de 10 bandas
+  graph.eqFilters.forEach((f, i) => {
+    const target = d.eqEnabled ? (d.bands[i] ?? 0) : 0
+    f.gain.setTargetAtTime(target, now, 0.02)
+  })
+
+  // 2. Bass Boost (65 Hz)
+  graph.bassFilter.gain.setTargetAtTime(d.bassBoost * 8, now, 0.02)
+
+  // 3. Atmósfera: Muffled Low-Pass + Reverb
+  const cutoff = d.muffledAmount < 0.01 ? 20_000 : 20_000 * Math.pow(360 / 20_000, d.muffledAmount)
+  graph.muffledFilter.frequency.setTargetAtTime(cutoff, now, 0.03)
+  graph.dryGain.gain.setTargetAtTime(1 - d.reverbMix * 0.42, now, 0.03)
+  graph.wetGain.gain.setTargetAtTime(d.reverbMix * 0.85, now, 0.03)
+
+  // 4. Modo Vocal (M/S simple en WebAudio: Karaoke cancela centro L-R; Acapella enfatiza centro L+R)
+  if (d.vocalMix <= -0.3) {
+    // Karaoke: L_out = L - R, R_out = R - L
+    graph.vocalLGainL.gain.setTargetAtTime(0.9, now, 0.02)
+    graph.vocalRGainL.gain.setTargetAtTime(-0.9, now, 0.02)
+    graph.vocalLGainR.gain.setTargetAtTime(-0.9, now, 0.02)
+    graph.vocalRGainR.gain.setTargetAtTime(0.9, now, 0.02)
+  } else if (d.vocalMix >= 0.3) {
+    // Acapella: mono center (L + R) * 0.55
+    graph.vocalLGainL.gain.setTargetAtTime(0.55, now, 0.02)
+    graph.vocalRGainL.gain.setTargetAtTime(0.55, now, 0.02)
+    graph.vocalLGainR.gain.setTargetAtTime(0.55, now, 0.02)
+    graph.vocalRGainR.gain.setTargetAtTime(0.55, now, 0.02)
+  } else {
+    // Normal estéreo
+    graph.vocalLGainL.gain.setTargetAtTime(1, now, 0.02)
+    graph.vocalRGainL.gain.setTargetAtTime(0, now, 0.02)
+    graph.vocalLGainR.gain.setTargetAtTime(0, now, 0.02)
+    graph.vocalRGainR.gain.setTargetAtTime(1, now, 0.02)
+  }
+
+  // 5. Ganancia de salida + Limitador Anti-Clip
+  graph.outGain.gain.setTargetAtTime(Math.pow(10, d.outputGainDb / 20), now, 0.02)
+  graph.limiter.threshold.setTargetAtTime(d.limiterEnabled ? -1.5 : 0, now, 0.02)
+  graph.limiter.ratio.setTargetAtTime(d.limiterEnabled ? 20 : 1, now, 0.02)
+}
+
+function buildGraph() {
+  if (graph) return graph
   try {
     const ctx = new AudioContext()
     const source = ctx.createMediaElementSource(audio)
+
+    const eqFilters = EQ_FREQUENCIES.map((freq, idx) => {
+      const f = ctx.createBiquadFilter()
+      f.type = idx === 0 ? 'lowshelf' : idx === EQ_FREQUENCIES.length - 1 ? 'highshelf' : 'peaking'
+      f.frequency.value = freq
+      f.Q.value = 0.707
+      return f
+    })
+
+    const bassFilter = ctx.createBiquadFilter()
+    bassFilter.type = 'lowshelf'
+    bassFilter.frequency.value = 65
+
+    const muffledFilter = ctx.createBiquadFilter()
+    muffledFilter.type = 'lowpass'
+    muffledFilter.frequency.value = 20_000
+    muffledFilter.Q.value = 0.707
+
+    const convolver = ctx.createConvolver()
+    convolver.buffer = buildImpulseResponse(ctx)
+    const dryGain = ctx.createGain()
+    const wetGain = ctx.createGain()
+    const atmSum = ctx.createGain()
+
+    const vocalSplitter = ctx.createChannelSplitter(2)
+    const vocalMerger = ctx.createChannelMerger(2)
+    const vocalLGainL = ctx.createGain()
+    const vocalRGainL = ctx.createGain()
+    const vocalLGainR = ctx.createGain()
+    const vocalRGainR = ctx.createGain()
+
+    const outGain = ctx.createGain()
+    const limiter = ctx.createDynamicsCompressor()
+    limiter.knee.value = 2
+    limiter.attack.value = 0.002
+    limiter.release.value = 0.08
+
     const gain = ctx.createGain()
     const analyser = ctx.createAnalyser()
     analyser.fftSize = 1024
-    source.connect(gain).connect(ctx.destination)
-    source.connect(analyser)
-    graph = { ctx, gain, analyser }
+
+    // Cadena: source -> EQ[0..9] -> bass -> muffled -> (dry/wet) -> vocal M/S -> outGain -> limiter -> gain -> destination
+    let head: AudioNode = source
+    for (const f of eqFilters) {
+      head.connect(f)
+      head = f
+    }
+    head.connect(bassFilter)
+    bassFilter.connect(muffledFilter)
+
+    muffledFilter.connect(dryGain)
+    dryGain.connect(atmSum)
+    muffledFilter.connect(convolver)
+    convolver.connect(wetGain)
+    wetGain.connect(atmSum)
+
+    atmSum.connect(vocalSplitter)
+    vocalSplitter.connect(vocalLGainL, 0)
+    vocalSplitter.connect(vocalRGainL, 1)
+    vocalSplitter.connect(vocalLGainR, 0)
+    vocalSplitter.connect(vocalRGainR, 1)
+    vocalLGainL.connect(vocalMerger, 0, 0)
+    vocalRGainL.connect(vocalMerger, 0, 0)
+    vocalLGainR.connect(vocalMerger, 0, 1)
+    vocalRGainR.connect(vocalMerger, 0, 1)
+
+    vocalMerger.connect(outGain)
+    outGain.connect(limiter)
+    limiter.connect(gain)
+    gain.connect(ctx.destination)
+    gain.connect(analyser)
+
+    graph = {
+      ctx,
+      gain,
+      analyser,
+      eqFilters,
+      bassFilter,
+      muffledFilter,
+      dryGain,
+      wetGain,
+      outGain,
+      limiter,
+      vocalSplitter,
+      vocalMerger,
+      vocalLGainL,
+      vocalRGainL,
+      vocalLGainR,
+      vocalRGainR,
+    }
+    applyDspParams()
     applySink()
+    return graph
   } catch (error) {
     console.warn('[player] Web Audio no disponible', error)
+    return null
   }
+}
+
+useDsp.subscribe(() => {
+  if (!graph) {
+    const d = useDsp.getState()
+    if (d.eqEnabled || d.bassBoost > 0 || d.muffledAmount > 0 || d.reverbMix > 0 || Math.abs(d.vocalMix) > 0.1 || Math.abs(d.outputGainDb) > 0.1) {
+      const built = buildGraph()
+      if (built?.ctx.state === 'suspended') void built.ctx.resume().catch(() => undefined)
+      applyOutput()
+    }
+  } else {
+    applyDspParams()
+  }
+})
+
+/** Reducción actual del limitador anti-clip en dB (positiva). */
+export function getLimiterReductionDb(): number {
+  return graph ? Math.max(0, -graph.limiter.reduction) : 0
 }
 
 function applyOutput(): void {
@@ -264,6 +453,37 @@ function applySink(): void {
   target.setSinkId?.(id).catch(() => {
     // El dispositivo ya no existe: se queda el predeterminado.
   })
+}
+
+function setNormGainSmooth(target: number, token: number): void {
+  if (normRampTimer !== null) {
+    window.clearInterval(normRampTimer)
+    normRampTimer = null
+  }
+  const clamped = Math.min(1, Math.max(0.2, target))
+  if (Math.abs(clamped - normGain) <= 0.02) {
+    normGain = clamped
+    applyOutput()
+    return
+  }
+  const start = normGain
+  let step = 0
+  const steps = 10
+  normRampTimer = window.setInterval(() => {
+    if (token !== loadToken) {
+      if (normRampTimer !== null) window.clearInterval(normRampTimer)
+      normRampTimer = null
+      return
+    }
+    step++
+    normGain = start + ((clamped - start) * step) / steps
+    applyOutput()
+    if (step >= steps) {
+      normGain = clamped
+      if (normRampTimer !== null) window.clearInterval(normRampTimer)
+      normRampTimer = null
+    }
+  }, 25)
 }
 
 function gainFor(info: StreamInfo | null): number {
@@ -339,6 +559,15 @@ let listenTrack: Track | null = null
 let listenSecs = 0
 let listenLast = 0
 
+/** Segundos de audio ya descargados por delante de la posición actual. */
+function bufferedAhead(): number {
+  const t = audio.currentTime
+  for (let i = 0; i < audio.buffered.length; i++) {
+    if (audio.buffered.start(i) <= t && t <= audio.buffered.end(i)) return Math.round(audio.buffered.end(i) - t)
+  }
+  return 0
+}
+
 function flushListen(): void {
   if (listenTrack && listenSecs >= 5) window.dezzy.history.listen(listenTrack, listenSecs)
   listenSecs = 0
@@ -353,16 +582,28 @@ export const usePlayer = create<PlayerStore>((set, get) => {
     flushListen()
     listenTrack = null
     resumeAt = null
+    if (normRampTimer !== null) {
+      window.clearInterval(normRampTimer)
+      normRampTimer = null
+    }
+    normGain = 1
+    applyOutput()
     set({ index, status: 'loading', error: null, position: startAt, duration: track.duration ?? 0, stream: null })
     updateMediaSession(track)
     emit({ type: 'change_track', track, queue: queue.slice(index + 1, index + 51) })
     saveQueue(true)
     const fromRoom = remote
+    const startedAt = performance.now()
+    console.info(`[player] cargando «${track.title}» · ${track.artists} (${track.videoId ?? 'sin id, se empareja'}) #${index + 1}/${queue.length}${startAt > 0 ? ` desde ${Math.round(startAt)} s` : ''}`)
 
     let videoId = track.videoId
     if (!videoId) {
-      videoId = await window.dezzy.music.match(track).catch(() => null)
+      videoId = await window.dezzy.music.match(track).catch((error) => {
+        console.warn('[player] falló el emparejamiento', track.title, error)
+        return null
+      })
       if (token !== loadToken) return
+      console.info(`[player] emparejada «${track.title}» → ${videoId ?? 'nada'} en ${Math.round(performance.now() - startedAt)} ms`)
       if (!videoId) {
         set({ status: 'error', error: `No encontré «${track.title}» para reproducir` })
         skipAfterError(token)
@@ -397,11 +638,13 @@ export const usePlayer = create<PlayerStore>((set, get) => {
           // Otra canción interrumpió esta; no es un fallo.
           return
         }
+        console.error('[player] play() falló', videoId, `${(error as Error)?.name ?? ''}: ${(error as Error)?.message ?? String(error)}`)
         set({ status: 'error', error: 'No se pudo reproducir esta canción' })
         skipAfterError(token)
         return
       }
     }
+    console.info(`[player] suena ${videoId} en ${Math.round(performance.now() - startedAt)} ms`)
     if (token === loadToken && loadWatch) {
       clearTimeout(loadWatch)
       loadWatch = null
@@ -418,9 +661,9 @@ export const usePlayer = create<PlayerStore>((set, get) => {
     if (get().radio && index >= get().queue.length - 2) void extendRadio()
     const info = await window.dezzy.music.streamInfo(videoId).catch(() => null)
     if (token !== loadToken) return
-    normGain = gainFor(info)
+    if (info) console.info(`[player] formato ${info.codec} ${info.kbps} kbps${info.loudnessDb !== null ? ` · ${info.loudnessDb} dB` : ''}`)
     set({ stream: info })
-    applyOutput()
+    setNormGainSmooth(gainFor(info), token)
   }
 
   /**
@@ -442,6 +685,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
         return
       }
       reloaded = 0
+      console.error('[player] la canción no arrancó tras reintentar; se da por fallida', videoId)
       audio.removeAttribute('src')
       audio.load()
       set({ status: 'error', error: 'La canción no terminó de cargar' })
@@ -454,7 +698,10 @@ export const usePlayer = create<PlayerStore>((set, get) => {
     setTimeout(() => {
       if (token !== loadToken) return
       const { index, queue } = get()
-      if (index < queue.length - 1) void load(index + 1)
+      if (index < queue.length - 1) {
+        console.warn('[player] se salta a la siguiente por el error')
+        void load(index + 1)
+      }
     }, 1500)
   }
 
@@ -505,7 +752,13 @@ export const usePlayer = create<PlayerStore>((set, get) => {
     if (status === 'playing' || status === 'loading') set({ status: 'paused' })
     saveQueue(true)
   })
-  audio.addEventListener('waiting', () => set({ status: 'loading' }))
+  audio.addEventListener('waiting', () => {
+    console.debug(`[player] esperando datos en ${Math.round(audio.currentTime)} s (búfer ${bufferedAhead()} s)`)
+    set({ status: 'loading' })
+  })
+  audio.addEventListener('stalled', () => {
+    if (audio.src) console.warn(`[player] la red se ha parado en ${Math.round(audio.currentTime)} s`)
+  })
   audio.addEventListener('timeupdate', () => {
     // Sólo cuenta el avance normal: los saltos con la barra no son tiempo escuchado.
     const delta = audio.currentTime - listenLast
@@ -524,6 +777,8 @@ export const usePlayer = create<PlayerStore>((set, get) => {
   })
   audio.addEventListener('error', () => {
     if (!audio.src) return
+    const err = audio.error
+    console.error(`[player] error del audio: código ${err?.code ?? '?'}${err?.message ? ` · ${err.message}` : ''}`, audio.src.replace(/\?.*$/, ''))
     set({ status: 'error', error: 'No llegó el audio de esta canción' })
     skipAfterError(loadToken)
   })
@@ -786,7 +1041,7 @@ useSettings.subscribe((s, prev) => {
     const pos = audio.currentTime
     const left = (audio.duration || p.duration) - pos
     silentFor = silent ? silentFor + 150 : 0
-    if (silent && pos < 30) audio.playbackRate = 8
+    if (silent && pos >= 0.8 && pos < 30 && silentFor >= 600) audio.playbackRate = 4
     else if (audio.playbackRate !== rate) audio.playbackRate = rate
     if (silentFor >= 1500 && left > 0 && left < 30 && p.repeat !== 'one') {
       silentFor = 0

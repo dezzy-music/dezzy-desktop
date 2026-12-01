@@ -66,6 +66,17 @@ export interface NowPlayingInfo {
   liked: boolean
 }
 
+export interface DisplaySyncInfo {
+  /** Frecuencia real del monitor donde está la ventana (Hz). */
+  refreshRateHz: number
+  /** Duración nominal de cada cuadro en ms (`1000 / refreshRateHz`). */
+  frameIntervalMs: number
+  /** Si Chromium tiene composición/rasterización acelerada por GPU. */
+  hardwareAccelerated: boolean
+  /** Pipeline activo (`WebGL2 GPU`, `Chromium GPU` o `Estándar`). */
+  compositorMode: string
+}
+
 /** Iconos dibujados en la ventana (PNG en data URL, a 32 px). */
 /** `app`: 32 px para la bandeja; `window`: 256 px para la ventana, la barra de tareas y el acceso directo. */
 export type DesktopIcons = Record<'prev' | 'play' | 'pause' | 'next' | 'like' | 'liked' | 'app' | 'window', string>

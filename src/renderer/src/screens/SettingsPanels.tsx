@@ -1,10 +1,14 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import type { DownloadsState } from '@shared/sections'
-import type { BackgroundResult } from '@shared/desktop'
+import type { BackgroundResult, DisplaySyncInfo } from '@shared/desktop'
 import { Icon } from '../components/Icon'
+import { DspControlsSection } from '../components/CodecMatrixModal'
+import GlassSurface from '../components/GlassSurface'
+import GlassIcons from '../components/GlassIcons'
 import { IconSettings } from './IconSettings'
 import { SeekPreview } from '../components/NowPlaying'
 import { formatBytes } from '../components/Section'
+import { VisualizerCarousel } from '../components/VisualizerPreview'
 import { PALETTES } from '../lib/palette'
 import { useSettings, type Settings } from '../store/settings'
 
@@ -79,12 +83,6 @@ const SLIDERS: [Settings['slider'], string][] = [
   ['aurora', 'Aurora'],
 ]
 
-const VIZ: [Settings['vizMode'], string][] = [
-  ['sphere', 'Esfera'],
-  ['galaxy', 'Galaxia'],
-  ['tunnel', 'Túnel'],
-]
-
 /** Reinicia Dezzy para que la barra de tareas y los accesos tomen el icono nuevo. */
 function RelaunchRow() {
   const [busy, setBusy] = useState(false)
@@ -152,12 +150,25 @@ function RangeRow({ k, title, sub, min, max, unit }: { k: 'dzBlur' | 'dzOpacity'
   )
 }
 
+const PINTEREST_RE = /^(?:https?:\/\/)?(?:pin\.it|(?:[a-z0-9-]+\.)?pinterest\.[a-z.]{2,6}|[a-z0-9]+\.pinimg\.com)(?:[/?#]|$)/i
+
+/** Logo de Pinterest: aparece al reconocer un enlace de pin. */
+function PinterestMark() {
+  return (
+    <svg className="dz-pin-mark" viewBox="0 0 24 24" role="img" aria-label="Enlace de Pinterest">
+      <path d="M12.017 0C5.396 0 .029 5.367.029 11.987c0 5.079 3.158 9.417 7.618 11.162-.105-.949-.199-2.403.041-3.439.219-.937 1.406-5.957 1.406-5.957s-.359-.72-.359-1.781c0-1.663.967-2.911 2.168-2.911 1.024 0 1.518.769 1.518 1.688 0 1.029-.653 2.567-.992 3.992-.285 1.193.6 2.165 1.775 2.165 2.128 0 3.768-2.245 3.768-5.487 0-2.861-2.063-4.869-5.008-4.869-3.41 0-5.409 2.562-5.409 5.199 0 1.033.394 2.143.889 2.741.099.12.112.225.085.345-.09.375-.293 1.199-.334 1.363-.053.225-.172.271-.401.165-1.495-.69-2.433-2.878-2.433-4.646 0-3.776 2.748-7.252 7.92-7.252 4.158 0 7.392 2.967 7.392 6.923 0 4.135-2.607 7.462-6.233 7.462-1.214 0-2.354-.629-2.758-1.379l-.749 2.848c-.269 1.045-1.004 2.352-1.498 3.146 1.123.345 2.306.535 3.55.535 6.607 0 11.985-5.365 11.985-11.987C23.97 5.39 18.592.026 11.985.026L12.017 0z" />
+    </svg>
+  )
+}
+
 /** Fondo y cristal de Dezzy Style. El archivo se copia a la carpeta de Dezzy. */
 function DezzyStyleRows() {
   const s = useSettings()
   const [url, setUrl] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // Sólo para enseñar el logo: quien decide si el enlace vale es el proceso principal.
+  const pin = PINTEREST_RE.test(url.trim())
 
   async function run(task: Promise<BackgroundResult | null>): Promise<void> {
     setBusy(true)
@@ -223,13 +234,25 @@ function DezzyStyleRows() {
         }}
       >
         <div className="set-text">
-          <b>Desde una URL</b>
-          <small>Una imagen o un video que empiece por https://</small>
+          <b>Desde una URL o un pin</b>
+          <small>Imagen, video o enlace de Pinterest</small>
         </div>
         <span className="dz-url">
-          <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" aria-label="URL del fondo" spellCheck={false} />
-          <button className="btn tonal" type="submit" disabled={busy || !url.trim()}>
-            {busy ? 'Bajando…' : 'Usar'}
+          {pin && <PinterestMark />}
+          <input
+            value={url}
+            onChange={(e) => {
+              setUrl(e.target.value)
+              setError('')
+            }}
+            placeholder="https://… o pin.it/…"
+            aria-label="URL o enlace de Pinterest del fondo"
+            spellCheck={false}
+            disabled={busy}
+          />
+          <button className="btn tonal" type="submit" disabled={busy || !url.trim()} aria-live="polite">
+            {busy && <span className="spinner small" aria-hidden="true" />}
+            {busy ? (pin ? 'Bajando del pin…' : 'Bajando…') : 'Usar'}
           </button>
         </span>
       </form>
@@ -254,16 +277,156 @@ const THEMES: [Settings['theme'], string][] = [
   ['dezzy', 'Dezzy Style'],
 ]
 
+const INTERFACE_THEMES: { id: Settings['interfaceTheme']; title: string; badge: string; sub: string }[] = [
+  { id: 'normal', title: 'Normal', badge: 'Material 3', sub: 'Estándar limpio y adaptable' },
+  { id: 'apple', title: 'Liquid Glass', badge: 'Apple iOS 26', sub: 'Cristal moldeado y especular' },
+  { id: 'nothing', title: 'Nothing OS', badge: 'Glyph OLED', sub: 'Matriz de puntos y contraste duro' },
+]
+
+const GLASS_INTENSITIES: [Settings['glassIntensity'], string][] = [
+  ['subtle', 'Sutil'],
+  ['pure', 'Puro'],
+  ['intense', 'Intenso'],
+]
+
 export function AppearancePanel() {
   const s = useSettings()
   const [allPalettes, setAllPalettes] = useState(false)
+  const [displaySync, setDisplaySync] = useState<DisplaySyncInfo | null>(null)
   const shown = allPalettes ? PALETTES : PALETTES.slice(0, 10)
+
+  useEffect(() => {
+    if (s.interfaceTheme !== 'apple') return
+    let alive = true
+    void window.dezzy?.desktop
+      ?.displaySync?.()
+      .then((info) => {
+        if (alive && info) setDisplaySync(info)
+      })
+      .catch(() => undefined)
+    const off = window.dezzy?.desktop?.onDisplaySync?.((info) => {
+      if (alive && info) setDisplaySync(info)
+    })
+    return () => {
+      alive = false
+      off?.()
+    }
+  }, [s.interfaceTheme])
 
   return (
     <div className="appearance">
       <div className="set-col">
         <h2>Apariencia</h2>
         <p className="hint">Los cambios se aplican al momento y sólo en este ordenador.</p>
+
+        <h3 className="set-group">Estilo de interfaz</h3>
+        <div className="set-row column">
+          <div className="set-text">
+            <b>Estilo visual global</b>
+            <small>Cambia entre Material 3, Apple Liquid Glass o Nothing OS Glyph OLED tal como en Dezzy Android.</small>
+          </div>
+          <div className="iface-picks" role="radiogroup" aria-label="Estilo de interfaz">
+            {INTERFACE_THEMES.map((item) => {
+              const selected = s.interfaceTheme === item.id
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  className={`iface-pick${selected ? ' on' : ''}`}
+                  onClick={() => s.set('interfaceTheme', item.id)}
+                >
+                  <span className={`iface-mini ${item.id}`} aria-hidden="true">
+                    <span className="iface-mini-bar" />
+                    <span className="iface-mini-card" />
+                  </span>
+                  <span className="iface-pick-head">
+                    <span className="iface-pick-title">{item.title}</span>
+                    {selected && <Icon name="check_circle" filled size={16} />}
+                  </span>
+                  <span className="iface-pick-sub">{item.badge} · {item.sub}</span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+        {s.interfaceTheme === 'apple' && (
+          <div className="set-row column">
+            <div className="set-text">
+              <b>Intensidad del cristal</b>
+              <small>Controla la densidad óptica, el desenfoque y el brillo especular en Liquid Glass.</small>
+            </div>
+            <div className="glass-intensity-pills" role="radiogroup" aria-label="Intensidad del cristal">
+              {GLASS_INTENSITIES.map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  role="radio"
+                  aria-checked={s.glassIntensity === val}
+                  className={`glass-intensity-pill${s.glassIntensity === val ? ' on' : ''}`}
+                  onClick={() => s.set('glassIntensity', val)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="lg-preview-stage">
+              <GlassSurface
+                width={320}
+                height={68}
+                borderRadius={34}
+                blur={s.glassIntensity === 'intense' ? 16 : s.glassIntensity === 'subtle' ? 9 : 12}
+                displace={s.glassIntensity === 'intense' ? 0.85 : s.glassIntensity === 'subtle' ? 0.25 : 0.5}
+                distortionScale={s.glassIntensity === 'intense' ? -240 : s.glassIntensity === 'subtle' ? -110 : -180}
+                backgroundOpacity={s.glassIntensity === 'intense' ? 0.16 : s.glassIntensity === 'subtle' ? 0.06 : 0.1}
+                saturation={s.glassIntensity === 'intense' ? 1.7 : s.glassIntensity === 'subtle' ? 1.25 : 1.45}
+                refraction={!s.disableBlur}
+              >
+                <span className="lg-preview-label">Liquid Glass · {GLASS_INTENSITIES.find(([v]) => v === s.glassIntensity)?.[1] ?? 'Puro'}</span>
+              </GlassSurface>
+              <GlassIcons
+                items={[
+                  { icon: <Icon name="play_arrow" filled />, color: 'pink', label: 'Reproducir' },
+                  { icon: <Icon name="library_music" filled />, color: 'blue', label: 'Biblioteca' },
+                  { icon: <Icon name="auto_awesome" filled />, color: 'purple', label: 'DJ Dezzy' },
+                  { icon: <Icon name="tune" filled />, color: 'teal', label: 'Herramientas' },
+                ]}
+                size={56}
+                gap={34}
+                columns={4}
+                roundness={0.6}
+                refraction={s.disableBlur ? 0 : s.glassIntensity === 'subtle' ? 0.45 : s.glassIntensity === 'intense' ? 1.05 : 0.8}
+                bevel={0.6}
+                dispersion={s.disableBlur ? 0 : s.glassIntensity === 'intense' ? 0.2 : 0}
+                frost={0.2}
+                shine={0.85}
+                tint="#dfdfdf"
+                tintOpacity={0.2}
+                iconColor="#ffffff"
+                plate="tilt"
+                tilt={30}
+                spread={0.5}
+                hover="press"
+                parallax={1}
+                labels="hover"
+                intro
+                theme={s.theme === 'light' ? 'light' : 'dark'}
+              />
+            </div>
+            {displaySync && (
+              <div className="lg-sync-badge">
+                <Icon name="speed" size={14} />
+                <span>
+                  {displaySync.hardwareAccelerated
+                    ? `GPU Hardware (${displaySync.compositorMode})`
+                    : 'Renderizado estándar'}{' '}
+                  · {Math.round(displaySync.refreshRateHz)} Hz · VSync
+                </span>
+              </div>
+            )}
+          </div>
+        )}
 
         <h3 className="set-group">Tema</h3>
         <div className="set-row column">
@@ -336,9 +499,13 @@ export function AppearancePanel() {
             ))}
           </div>
         </div>
-        <Row title="Visualizador" sub="Lo que dibuja el visualizador ✨ al ritmo de la canción">
-          <Segmented k="vizMode" label="Modo del visualizador" options={VIZ} />
-        </Row>
+        <div className="set-row column">
+          <div className="set-text">
+            <b>Visualizador</b>
+            <small>Elige cómo reacciona el visualizador ✨ a tu música (mismos estilos de Dezzy para Android).</small>
+          </div>
+          <VisualizerCarousel selected={s.vizMode} onSelect={(v) => s.set('vizMode', v)} />
+        </div>
         <Switch k="canvas" title="Canvas de Canciones" sub="Vídeo corto de la canción en el panel derecho y en Reproduciendo, si lo tiene" />
         <Switch k="artistCanvas" title="Canvas de Artistas" sub="Cabecera en movimiento en la página del artista" />
         <Switch k="disableBlur" title="Desactivar efectos de desenfoque" sub="Ayuda en ordenadores con gráficos modestos" />
@@ -486,6 +653,9 @@ export function PlayerPanel() {
           ))}
         </select>
       </Row>
+
+      <h3 className="set-group">Motor DSP y ecualizador</h3>
+      <DspControlsSection />
 
       <h3 className="set-group">Cola</h3>
       <Switch k="persistentQueue" title="Cola persistente" sub="Recupera la cola y la posición al volver a abrir Dezzy" />

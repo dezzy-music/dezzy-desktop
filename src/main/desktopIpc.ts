@@ -1,6 +1,6 @@
 /** IPC de Windows (bandeja, barra de tareas, atajos), integraciones y «Acerca de». */
 import { app, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
-import type { DesktopIcons, DesktopPrefs, NowPlayingInfo } from '@shared/desktop'
+import type { DesktopIcons, DesktopPrefs, DisplaySyncInfo, NowPlayingInfo } from '@shared/desktop'
 import { cleanTrack } from './sectionsIpc'
 import * as desktop from './desktop'
 import * as integrations from './integrations'
@@ -20,7 +20,10 @@ function trial(v: unknown): DjVoiceTry | null {
 
 const num = (v: unknown, max: number): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.min(v, max) : 0)
 
-export function registerDesktopIpc(allowed: (event: IpcMainInvokeEvent | IpcMainEvent) => boolean): void {
+export function registerDesktopIpc(
+  allowed: (event: IpcMainInvokeEvent | IpcMainEvent) => boolean,
+  getDisplaySync: () => DisplaySyncInfo,
+): void {
   const handle = (channel: string, fn: (...args: unknown[]) => unknown, fallback: unknown = null): void => {
     ipcMain.handle(channel, (event, ...args) => (allowed(event) ? fn(...args) : fallback))
   }
@@ -46,6 +49,7 @@ export function registerDesktopIpc(allowed: (event: IpcMainInvokeEvent | IpcMain
 
   // Windows
   handle('desktop:get', () => desktop.desktopState())
+  handle('desktop:displaySync', () => getDisplaySync())
   handle('desktop:setPrefs', (patch) => desktop.setPrefs(patch && typeof patch === 'object' ? (patch as Partial<DesktopPrefs>) : {}))
   handle('desktop:resetShortcuts', () => desktop.resetShortcuts())
   listen('desktop:icons', (icons) => {

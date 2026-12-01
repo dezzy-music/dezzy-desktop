@@ -1,8 +1,9 @@
 import type { CastApi } from './cast'
 import type { ConnectApi } from './connect'
+import type { LogEntry } from './logs'
 import type { DjKeyCheck, DjProvider, DjState, DjStyle, DjVoiceTry } from './dj'
-import type { AboutInfo, BackgroundResult, DesktopCommand, DesktopIcons, DesktopPrefs, DesktopState, IntegrationsState, NowPlayingInfo, ReleaseNote } from './desktop'
-import type { ArtistResult, AudioQuality, CollectionResult, HomeResult, LibraryResult, LyricsResult, MusicItem, SearchResult, StreamInfo, Track } from './music'
+import type { AboutInfo, BackgroundResult, DesktopCommand, DesktopIcons, DesktopPrefs, DesktopState, DisplaySyncInfo, IntegrationsState, NowPlayingInfo, ReleaseNote } from './desktop'
+import type { ArtistResult, AudioQuality, CollectionPageResult, CollectionResult, HomeResult, LibraryResult, LyricsCandidate, LyricsResult, MusicItem, SearchResult, StreamInfo, Track } from './music'
 import type {
   ChartGenre,
   ChartResult,
@@ -79,6 +80,7 @@ export interface DezzyApi {
     home(filter?: string | null): Promise<HomeResult>
     search(query: string): Promise<SearchResult>
     collection(kind: 'album' | 'playlist', id: string): Promise<CollectionResult>
+    collectionMore(cursor: string): Promise<CollectionPageResult>
     library(): Promise<LibraryResult>
     upNext(videoId: string): Promise<Track[]>
     /** Busca la canción equivalente que se puede reproducir; null si no hay. */
@@ -90,7 +92,9 @@ export interface DezzyApi {
     /** Artistas (con foto) a partir de sus nombres. */
     artistsByName(names: string[]): Promise<MusicItem[]>
     follow(id: string, follow: boolean): Promise<boolean>
-    lyrics(track: Track): Promise<LyricsResult | null>
+    lyrics(track: Track, opts?: { force?: boolean; provider?: string }): Promise<LyricsResult | null>
+    searchLyrics(query: { title: string; artist: string; album?: string | null; duration?: number | null; videoId?: string | null }): Promise<LyricsCandidate[]>
+    clearLyricsCache(key: string): Promise<void>
     streamInfo(videoId: string): Promise<StreamInfo | null>
     /** Me gusta en la cuenta vinculada; false si no hay sesión. */
     like(videoId: string, liked: boolean): Promise<boolean>
@@ -212,6 +216,9 @@ export interface DezzyApi {
     icons(icons: Partial<DesktopIcons>): void
     /** Lo que suena; `leader` = este ordenador manda (sólo él hace scrobble). */
     nowPlaying(info: NowPlayingInfo, leader: boolean): void
+    /** Frecuencia de actualización del monitor y estado de aceleración por hardware. */
+    displaySync(): Promise<DisplaySyncInfo>
+    onDisplaySync(listener: (info: DisplaySyncInfo) => void): () => void
     onCommand(listener: (command: DesktopCommand) => void): () => void
   }
   appearance: {
@@ -253,6 +260,16 @@ export interface DezzyApi {
     install(): void
     report(): void
     onChange(listener: (info: AboutInfo) => void): () => void
+  }
+  /** Registros en vivo de reproducción y errores (Ajustes › Registros). */
+  logs: {
+    /** Lo guardado hasta ahora; además empieza a mandar los nuevos a onEntries. */
+    get(): Promise<LogEntry[]>
+    onEntries(listener: (entries: LogEntry[]) => void): () => void
+    unsubscribe(): void
+    clear(): void
+    /** Copia el texto al portapapeles desde el proceso principal. */
+    copy(text: string): Promise<boolean>
   }
 }
 

@@ -246,7 +246,16 @@ export function startDesktopBridge(): () => void {
   // no saturar mientras se arrastra una barra de color.
   let iconTimer = 0
   const offIcon = useSettings.subscribe((s, prev) => {
-    if (s.iconShape === prev.iconShape && s.iconBg === prev.iconBg && s.iconFg === prev.iconFg && s.iconAc === prev.iconAc && s.palette === prev.palette) return
+    if (
+      s.iconShape === prev.iconShape &&
+      s.iconBg === prev.iconBg &&
+      s.iconFg === prev.iconFg &&
+      s.iconAc === prev.iconAc &&
+      s.iconFinish === prev.iconFinish &&
+      s.palette === prev.palette
+    ) {
+      return
+    }
     window.clearTimeout(iconTimer)
     iconTimer = window.setTimeout(sendIcons, 250)
   })

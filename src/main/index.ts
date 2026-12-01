@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, ipcMain, screen, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { join } from 'node:path'
 import { execFile } from 'node:child_process'
 import type { AccountProfile } from '@shared/accounts'
@@ -6,12 +6,12 @@ import type { ConnectMessage } from '@shared/connect'
 import { clearAccounts, getAccount, publicState, replaceAccounts, setAccount, type StoredAccount } from './accountStore'
 import { cancel as cancelLink, initLink, linkState, start as startLink, type LinkedSessions } from './link'
 import { youtubeProfile } from './providers/youtube'
-import { artistsByName, findArtistId, findMusicVideo, getArtist, getCollection, getHome, getUpNext, likedIds, matchTrack, search, setArtistSubscribed, setLiked, youtubeLibrary } from './music'
+import { artistsByName, findArtistId, findMusicVideo, getArtist, getCollection, getCollectionMore, getHome, getUpNext, likedIds, matchTrack, search, setArtistSubscribed, setLiked, youtubeLibrary } from './music'
 import { translateLines } from './translate'
 import * as mini from './mini'
-import { getLyrics } from './lyrics'
+import { clearLyricsCache, getLyrics, searchLyricsCandidates } from './lyrics'
 import { clearHistory, setHistoryDuration } from './history'
-import { spotifyCollection, spotifyLibrary, spotifyProfile } from './providers/spotifyApi'
+import { spotifyCollection, spotifyCollectionMore, spotifyLibrary, spotifyProfile } from './providers/spotifyApi'
 import { handleMediaScheme, prefetchStream, registerMediaScheme, setLocalSource, setQuality, streamInfo, warmUpStreaming } from './stream'
 import { shutdownPoToken } from './potoken'
 import { VIDEO_ID_RE, type CollectionResult, type LibraryResult, type Track } from '@shared/music'
@@ -21,18 +21,43 @@ import * as social from './social'
 import * as together from './together'
 import * as connect from './connect'
 import * as cast from './cast'
-import type { CastLoad } from '@shared/cast'
+import * as wifiCast from './wifiCast'
+import type { CastDisplayMode, CastLoad } from '@shared/cast'
 import { registerSectionsIpc } from './sectionsIpc'
 import { registerDesktopIpc } from './desktopIpc'
 import * as desktop from './desktop'
 import * as integrations from './integrations'
 import * as updates from './updates'
-import type { DesktopCommand } from '@shared/desktop'
+import type { DesktopCommand, DisplaySyncInfo } from '@shared/desktop'
+import { initLogs, registerLogsIpc } from './logs'
 
 const SURFACE = '#000000'
 const ON_SURFACE_VARIANT = '#B3B3B3'
 
 let mainWindow: BrowserWindow | null = null
+
+function getDisplaySyncInfo(): DisplaySyncInfo {
+  const display = mainWindow && !mainWindow.isDestroyed() ? screen.getDisplayMatching(mainWindow.getBounds()) : screen.getPrimaryDisplay()
+  const rawHz = display.displayFrequency
+  const refreshRateHz = Number.isFinite(rawHz) && rawHz >= 1 ? rawHz : 60
+  const gpu = app.getGPUFeatureStatus()
+  const compositing = gpu.gpu_compositing === 'enabled' || gpu.gpu_compositing === 'enabled_force'
+  const webgl = gpu.webgl2 === 'enabled' || gpu.webgl === 'enabled' || gpu.webgl2 === 'enabled_force' || gpu.webgl === 'enabled_force'
+  const raster = gpu.rasterization === 'enabled' || gpu.rasterization === 'enabled_force'
+  const hardwareAccelerated = compositing || raster
+  const compositorMode = webgl && compositing ? 'WebGL2 GPU' : compositing ? 'Chromium GPU' : 'Estándar'
+  return {
+    refreshRateHz,
+    frameIntervalMs: Math.round((1000 / refreshRateHz) * 100) / 100,
+    hardwareAccelerated,
+    compositorMode,
+  }
+}
+
+function pushDisplaySync(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  mainWindow.webContents.send('desktop:displaySync', getDisplaySyncInfo())
+}
 
 function createMainWindow(): void {
   mainWindow = new BrowserWindow({
@@ -61,7 +86,9 @@ function createMainWindow(): void {
   // Arrancado con Windows: se queda en la bandeja hasta que lo abras.
   mainWindow.once('ready-to-show', () => {
     if (!desktop.START_HIDDEN) mainWindow?.show()
+    pushDisplaySync()
   })
+  mainWindow.on('moved', pushDisplaySync)
   desktop.attachWindow(mainWindow)
   mainWindow.on('closed', () => {
     mainWindow = null
@@ -132,7 +159,8 @@ async function storeLinkedSessions(sessions: LinkedSessions): Promise<void> {
 
 function registerIpc(): void {
   registerSectionsIpc(fromMainWindow)
-  registerDesktopIpc(fromMainWindow)
+  registerDesktopIpc(fromMainWindow, getDisplaySyncInfo)
+  registerLogsIpc(fromMainWindow)
   ipcMain.handle('accounts:get', (event) => (fromMainWindow(event) ? publicState() : null))
 
   ipcMain.handle('accounts:unlink', (event) => {
@@ -160,6 +188,15 @@ function registerIpc(): void {
     if (!fromMainWindow(event) || typeof id !== 'string' || id.length > 200) return null
     if (id.startsWith('sp:')) return spotifyCollection(id)
     return getCollection(kind === 'album' ? 'album' : 'playlist', id)
+  })
+
+  ipcMain.handle('music:collectionMore', (event, cursor: unknown) => {
+    if (!fromMainWindow(event) || typeof cursor !== 'string' || !cursor || cursor.length > 200) {
+      return { ok: false as const, message: 'Cursor no válido' }
+    }
+    if (cursor.startsWith('sp:')) return spotifyCollectionMore(cursor)
+    if (cursor.startsWith('ytc:')) return getCollectionMore(cursor)
+    return { ok: false as const, message: 'Cursor no válido' }
   })
 
   ipcMain.handle('music:library', async (event): Promise<LibraryResult | null> => {
@@ -207,7 +244,7 @@ function registerIpc(): void {
     return setArtistSubscribed(id, follow === true).catch(() => false)
   })
 
-  ipcMain.handle('music:lyrics', (event, track: Track | undefined) => {
+  ipcMain.handle('music:lyrics', (event, track: Track | undefined, opts?: { force?: boolean; provider?: string }) => {
     if (!fromMainWindow(event) || typeof track?.title !== 'string') return null
     return getLyrics({
       videoId: typeof track.videoId === 'string' && VIDEO_ID_RE.test(track.videoId) ? track.videoId : null,
@@ -215,7 +252,28 @@ function registerIpc(): void {
       artists: typeof track.artists === 'string' ? track.artists.slice(0, 200) : '',
       album: typeof track.album === 'string' ? track.album.slice(0, 200) : null,
       duration: typeof track.duration === 'number' && Number.isFinite(track.duration) ? track.duration : null,
+      force: opts?.force === true,
+      provider: typeof opts?.provider === 'string' ? opts.provider : undefined,
     })
+  })
+
+  ipcMain.handle(
+    'music:searchLyrics',
+    (event, q: { title?: unknown; artist?: unknown; album?: unknown; duration?: unknown; videoId?: unknown } | undefined) => {
+      if (!fromMainWindow(event) || typeof q?.title !== 'string' || !q.title.trim()) return []
+      return searchLyricsCandidates({
+        videoId: typeof q.videoId === 'string' && VIDEO_ID_RE.test(q.videoId) ? q.videoId : null,
+        title: q.title.slice(0, 200),
+        artist: typeof q.artist === 'string' ? q.artist.slice(0, 200) : '',
+        album: typeof q.album === 'string' ? q.album.slice(0, 200) : null,
+        duration: typeof q.duration === 'number' && Number.isFinite(q.duration) ? q.duration : null,
+      })
+    },
+  )
+
+  ipcMain.handle('music:clearLyricsCache', (event, key: unknown) => {
+    if (!fromMainWindow(event)) return
+    clearLyricsCache(typeof key === 'string' ? key : undefined)
   })
 
   ipcMain.handle('music:like', (event, videoId: unknown, liked: unknown) => {
@@ -298,6 +356,9 @@ function registerIpc(): void {
   ipcMain.on('connect:forget', (event, id: unknown) => {
     if (fromMainWindow(event) && typeof id === 'string' && /^[0-9a-f]{16}$/.test(id)) connect.forget(id)
   })
+  ipcMain.on('connect:now', (event, now: unknown) => {
+    if (fromMainWindow(event)) connect.setNow(now)
+  })
 
   // Google Cast (Chromecast, teles y altavoces).
   ipcMain.handle('cast:get', (event) => (fromMainWindow(event) ? cast.castState() : null))
@@ -336,6 +397,44 @@ function registerIpc(): void {
   })
   ipcMain.on('cast:stop', (event) => {
     if (fromMainWindow(event)) cast.stop()
+  })
+  ipcMain.handle('cast:wifiStart', (event) => (fromMainWindow(event) ? wifiCast.startWifiServer() : null))
+  ipcMain.on('cast:wifiStop', (event) => {
+    if (fromMainWindow(event)) wifiCast.stopWifiServer()
+  })
+  ipcMain.on('cast:displayMode', (event, mode: unknown) => {
+    if (!fromMainWindow(event)) return
+    if (mode === 'now_playing' || mode === 'lyrics' || mode === 'canvas' || mode === 'video') {
+      wifiCast.setDisplayMode(mode as CastDisplayMode)
+    }
+  })
+  ipcMain.on('cast:showQr', (event, show: unknown) => {
+    if (fromMainWindow(event)) wifiCast.setShowQr(show === true)
+  })
+  ipcMain.handle('cast:dlnaConnect', (event, id: unknown) => {
+    if (!fromMainWindow(event) || typeof id !== 'string' || id.length > 200) return { ok: false, message: 'Tele no válida' }
+    return wifiCast.connectDlna(id)
+  })
+  ipcMain.on('cast:dlnaStop', (event) => {
+    if (fromMainWindow(event)) void wifiCast.stopDlna()
+  })
+  ipcMain.on('cast:wifiSync', (event, payload: unknown) => {
+    if (!fromMainWindow(event) || !payload || typeof payload !== 'object') return
+    const p = payload as { track?: Partial<CastLoad> | null; playing?: unknown; pos?: unknown }
+    const t = p.track
+    const validTrack: CastLoad | null =
+      t && typeof t.videoId === 'string' && VIDEO_ID_RE.test(t.videoId)
+        ? {
+            videoId: t.videoId,
+            title: String(t.title ?? '').slice(0, 300),
+            artist: String(t.artist ?? '').slice(0, 300),
+            album: typeof t.album === 'string' ? t.album.slice(0, 300) : null,
+            thumbnail: typeof t.thumbnail === 'string' && t.thumbnail.startsWith('https://') ? t.thumbnail : null,
+            at: Number(t.at) || 0,
+            playing: p.playing === true,
+          }
+        : null
+    wifiCast.syncPlayback(validTrack, p.playing === true, typeof p.pos === 'number' ? p.pos : 0)
   })
 
   ipcMain.handle('shell:openExternal', async (event, url: unknown) => {
@@ -402,11 +501,22 @@ if (fwMode) {
 } else {
   app.on('second-instance', () => showMainWindow())
 
+  // Fuerza rasterización y composición GPU para Liquid Glass (WebGL2 + backdrop-filter a VSync del monitor).
+  app.commandLine.appendSwitch('enable-gpu-rasterization')
+  app.commandLine.appendSwitch('enable-zero-copy')
+  app.commandLine.appendSwitch('ignore-gpu-blocklist')
+  app.commandLine.appendSwitch('enable-accelerated-2d-canvas')
+  app.commandLine.appendSwitch('enable-features', 'CanvasOopRasterization')
+
   app.setAppUserModelId('com.dezzy.desktop')
+  initLogs()
   hardenWebContents()
   registerMediaScheme()
 
   void app.whenReady().then(() => {
+    screen.on('display-metrics-changed', pushDisplaySync)
+    screen.on('display-added', pushDisplaySync)
+    screen.on('display-removed', pushDisplaySync)
     handleMediaScheme()
     // Sesión de streaming y PoToken listos antes de la primera canción.
     setTimeout(warmUpStreaming, 2_500)

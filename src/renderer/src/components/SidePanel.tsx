@@ -5,6 +5,7 @@ import { dominantColor } from '../lib/palette'
 import { currentTrack, usePlayer } from '../store/player'
 import { useUi } from '../store/ui'
 import { Icon } from './Icon'
+import { LiquidGlassLayer } from './LiquidGlassLayer'
 import { Lyrics } from './NowPlaying'
 import { NowPanel } from './NowPanel'
 import { QueuePanel } from './QueuePanel'
@@ -107,6 +108,7 @@ function LyricsPanel({ tabs }: { tabs: ReactNode }) {
 
   return (
     <aside className="panel now-panel side-lyrics" aria-label="Letra" style={{ '--tint': tint ?? '#3a2a2b' } as CSSProperties}>
+      <LiquidGlassLayer borderRadius={20} />
       {tabs}
       {!track ? (
         <p className="queue-empty hint">Cuando suene algo, aquí verás su letra.</p>
@@ -128,7 +130,13 @@ function LyricsPanel({ tabs }: { tabs: ReactNode }) {
           {expanded ? (
             <p className="queue-empty hint">La letra está abierta a pantalla completa.</p>
           ) : (
-            <Lyrics track={track} onLines={noLines} onShare={() => useUi.getState().setNowPlaying(true)} />
+            <Lyrics
+              track={track}
+              onLines={noLines}
+              onShare={(selectedLines, translatedLines) =>
+                useUi.getState().openShare('lyrics', null, selectedLines, translatedLines)
+              }
+            />
           )}
         </>
       )}

@@ -25,7 +25,7 @@ import {
 } from '@shared/sections'
 import { Constants } from 'youtubei.js'
 import { jsonFile } from './jsonFile'
-import { getCollection, youtubeClient } from './music'
+import { getCollection, getCollectionMore, youtubeClient } from './music'
 import { spotifySearchTrackId } from './providers/spotifyApi'
 
 const BROWSE_URL = 'https://music.youtube.com/youtubei/v1/browse?prettyPrint=false'
@@ -134,8 +134,16 @@ async function fetchChart(code: string): Promise<ChartResult> {
   if (!playlistId) return { ok: false, message: 'Este país no tiene top ahora mismo' }
   const page = await getCollection('playlist', playlistId)
   if (!page.ok) return { ok: false, message: page.message }
+  const rawTracks = [...page.tracks]
+  let cursor = page.cursor ?? null
+  for (let i = 0; i < 3 && rawTracks.length < SONGS_PER_COUNTRY && cursor; i++) {
+    const more = await getCollectionMore(cursor)
+    if (!more.ok) break
+    rawTracks.push(...more.tracks)
+    cursor = more.cursor
+  }
   const seen = new Set<string>()
-  const tracks = page.tracks
+  const tracks = rawTracks
     .filter((t) => t.videoId && !seen.has(t.videoId) && seen.add(t.videoId))
     .slice(0, SONGS_PER_COUNTRY)
   const cache = cacheFile.read()

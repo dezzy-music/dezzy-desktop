@@ -1,8 +1,8 @@
 import { createPortal } from 'react-dom'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import type { CastDevice, CastKind } from '@shared/cast'
+import type { CastDevice, CastDisplayMode, CastKind } from '@shared/cast'
 import { useCast } from '../store/cast'
-import { describe, useConnect } from '../store/connect'
+import { describe, hasLivePlayback, useConnect } from '../store/connect'
 import { usePlayer } from '../store/player'
 import { useUi } from '../store/ui'
 import { Icon } from './Icon'
@@ -60,7 +60,9 @@ export function DevicesButton({ variant = 'bar' }: { variant?: 'bar' | 'top' } =
   const role = useConnect((s) => s.role)
   const members = useConnect((s) => s.members)
   const hub = useConnect((s) => s.hub)
+  const devices = useConnect((s) => s.conn.devices)
   const castSession = useCast((s) => s.session)
+  const wifi = useCast((s) => s.wifi)
   const wrap = useRef<HTMLSpanElement>(null)
 
   useEffect(() => {
@@ -81,25 +83,31 @@ export function DevicesButton({ variant = 'bar' }: { variant?: 'bar' | 'top' } =
     }
   }, [open])
 
-  const casting = castSession !== null
+  const casting = castSession !== null || wifi.clientCount > 0 || wifi.activeDlnaId !== null
   const others = members.length ? members.map((m) => m.name).join(', ') : (hub?.name ?? null)
   const active = Boolean(role && others) || casting
-  const label = casting
+  const remotePlaying = !active ? devices.find((d) => d.available && d.now?.playing) : undefined
+  const label = castSession
     ? `Dispositivos, transmitiendo a ${castSession.name}`
-    : active && others
-      ? `Dispositivos, conectado a ${others}`
-      : 'Conectar a un dispositivo'
+    : wifi.activeDlnaId || wifi.clientCount > 0
+      ? 'Dispositivos, transmitiendo por Wi‑Fi Cast'
+      : active && others
+        ? `Dispositivos, conectado a ${others}`
+        : remotePlaying?.now
+          ? `${remotePlaying.name} está reproduciendo «${remotePlaying.now.title}»`
+          : 'Conectar a un dispositivo'
   const on = active || open
   return (
     <span className="devices-wrap" ref={wrap}>
       <button
         aria-label={label}
         aria-expanded={open}
-        title="Conectar a un dispositivo"
+        title={label}
         className={variant === 'top' ? `dzib${on ? ' on' : ''}` : on ? 'on' : undefined}
         onClick={() => setOpen((v) => !v)}
       >
         <Icon name={casting ? 'cast_connected' : 'devices'} size={variant === 'top' ? 24 : 20} filled={active} />
+        {remotePlaying && <span className="devices-live-dot" aria-hidden="true" />}
       </button>
       {open &&
         (variant === 'top' ? (
@@ -139,6 +147,8 @@ function DevicesPanel({ onClose, down = false, side = false }: { onClose(): void
   const available = others.filter((d) => d.available)
   const away = others.filter((d) => !d.available)
   const playingHere = role !== 'remote' && !casting
+  const localLive = hasLivePlayback()
+  const localPlaying = usePlayer((s) => s.status === 'playing' || s.status === 'loading')
   const full = members.length >= 3
   const store = useConnect.getState()
 
@@ -401,47 +411,108 @@ function DevicesPanel({ onClose, down = false, side = false }: { onClose(): void
 
           {available.length > 0 && <h3 className="devices-section">{center && members.length ? 'Añadir' : 'Tus Dezzy'}</h3>}
           <ul className="devices-list">
-            {available.map((device) => (
-              <li key={device.id} className="device-row">
-                <button
-                  className="device-main"
-                  disabled={Boolean(busy)}
-                  title={`Que suene sólo en ${device.name}`}
-                  onClick={() => void store.moveTo(device.id)}
-                >
-                  <span className="device-icon">
-                    <Icon name={deviceIcon(device.kind)} size={22} />
-                  </span>
-                  <span className="device-text">
-                    <b>{device.name}</b>
-                    <small>
-                      {busy === device.id
-                        ? 'Conectando…'
-                        : device.kind === 'phone'
-                          ? 'Dezzy para Android · toca para pasar la música'
-                          : 'Dezzy para PC · toca para pasar la música'}
-                    </small>
-                  </span>
-                </button>
-                <input
-                  type="checkbox"
-                  className="device-check"
-                  aria-label={`Que suene también en ${device.name}`}
-                  title={full ? 'Ya suena en 4 dispositivos, el máximo' : `Que suene también en ${device.name}`}
-                  disabled={Boolean(busy) || full || role === 'host' || casting}
-                  checked={false}
-                  onChange={() => void store.setPlaying(device.id, true)}
-                />
-                <DeviceMenu
-                  open={menuFor === device.id}
-                  onToggle={() => setMenuFor(menuFor === device.id ? null : device.id)}
-                  onForget={() => {
-                    setMenuFor(null)
-                    store.forget(device.id)
-                  }}
-                />
-              </li>
-            ))}
+            {available.map((device) => {
+              const now = device.now
+              const primaryJoins = Boolean(now && !localPlaying)
+              return (
+                <li key={device.id} className={`device-block${now ? ' has-now' : ''}`}>
+                  <div className="device-row">
+                    <button
+                      className="device-main"
+                      disabled={Boolean(busy)}
+                      title={
+                        primaryJoins
+                          ? `Entrar y controlar lo que suena en ${device.name}`
+                          : `Que suene sólo en ${device.name}`
+                      }
+                      onClick={() => void (primaryJoins ? store.joinRemote(device.id) : store.moveTo(device.id))}
+                    >
+                      <span className="device-icon">
+                        <Icon name={deviceIcon(device.kind)} size={22} />
+                      </span>
+                      <span className="device-text">
+                        <b>
+                          {device.name}
+                          {now?.playing && <span className="device-now-badge">Sonando</span>}
+                        </b>
+                        <small>
+                          {busy === device.id
+                            ? 'Conectando…'
+                            : now
+                              ? `${now.playing ? '▶' : '⏸'} ${now.title}${now.artists ? ` · ${now.artists}` : ''}`
+                              : device.kind === 'phone'
+                                ? 'Dezzy para Android · toca para pasar la música'
+                                : 'Dezzy para PC · toca para pasar la música'}
+                        </small>
+                      </span>
+                    </button>
+                    <input
+                      type="checkbox"
+                      className="device-check"
+                      aria-label={
+                        !localLive && now
+                          ? `Escuchar aquí también lo de ${device.name}`
+                          : `Que suene también en ${device.name}`
+                      }
+                      title={
+                        full
+                          ? 'Ya suena en 4 dispositivos, el máximo'
+                          : !localLive && now
+                            ? `Escuchar aquí también lo de ${device.name}`
+                            : `Que suene también en ${device.name}`
+                      }
+                      disabled={Boolean(busy) || full || role === 'host' || casting}
+                      checked={false}
+                      onChange={() => void store.setPlaying(device.id, true)}
+                    />
+                    <DeviceMenu
+                      open={menuFor === device.id}
+                      onToggle={() => setMenuFor(menuFor === device.id ? null : device.id)}
+                      onForget={() => {
+                        setMenuFor(null)
+                        store.forget(device.id)
+                      }}
+                    />
+                  </div>
+                  {now && (
+                    <div className="device-now-actions">
+                      <button
+                        type="button"
+                        className="chip"
+                        disabled={Boolean(busy)}
+                        title={`Controlar la música de ${device.name} desde este ordenador`}
+                        onClick={() => void store.joinRemote(device.id)}
+                      >
+                        <Icon name="settings_remote" size={15} />
+                        Controlar
+                      </button>
+                      <button
+                        type="button"
+                        className="chip"
+                        disabled={Boolean(busy)}
+                        title={`Continuar esta canción en este ordenador`}
+                        onClick={() => void store.pullFrom(device.id)}
+                      >
+                        <Icon name="download" size={15} />
+                        Reproducir aquí
+                      </button>
+                      {localLive && (
+                        <button
+                          type="button"
+                          className="chip"
+                          disabled={Boolean(busy)}
+                          title={`Pasar lo que suena aquí a ${device.name}`}
+                          onClick={() => void store.moveTo(device.id)}
+                        >
+                          <Icon name="send" size={15} />
+                          Pasar la mía
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </li>
+              )
+            })}
             {away.map((device) => (
               <li key={device.id} className="device-row away">
                 <div className="device-main">
@@ -495,6 +566,7 @@ function DevicesPanel({ onClose, down = false, side = false }: { onClose(): void
       )}
 
       <CastSection blocked={role === 'remote'} error={castError} />
+      <WifiCastSection />
 
       <footer className="devices-foot">
         {center && members.length > 0 ? (
@@ -620,6 +692,155 @@ function DeviceMenu({ open, onToggle, onForget }: { open: boolean; onToggle(): v
   )
 }
 
+const CAST_MODES: { id: CastDisplayMode; label: string; icon: string }[] = [
+  { id: 'now_playing', label: 'Música', icon: 'album' },
+  { id: 'lyrics', label: 'Letra', icon: 'lyrics' },
+  { id: 'canvas', label: 'Canvas', icon: 'auto_awesome' },
+  { id: 'video', label: 'Video', icon: 'slow_motion_video' },
+]
+
+/** Tarjeta de controles globales para el Cast conectado (4 modos + toggle QR). */
+function CastDisplayControlsCard() {
+  const wifi = useCast((s) => s.wifi)
+  const store = useCast.getState()
+
+  return (
+    <div className="cast-controls-card">
+      <div className="cast-controls-head">
+        <span>EN LA PANTALLA DEL CAST</span>
+        {wifi.clientCount > 0 && <small>{wifi.clientCount} pantalla(s)</small>}
+      </div>
+      <div className="cast-mode-grid" role="radiogroup" aria-label="Modo de pantalla en Cast">
+        {CAST_MODES.map((m) => {
+          const on = wifi.mode === m.id
+          return (
+            <button
+              key={m.id}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              className={`cast-mode-btn${on ? ' on' : ''}`}
+              onClick={() => store.setDisplayMode(m.id)}
+            >
+              <Icon name={m.icon} size={18} />
+              <span>{m.label}</span>
+            </button>
+          )
+        })}
+      </div>
+      <label className="cast-qr-toggle">
+        <span>Mostrar QR en la pantalla</span>
+        <input
+          type="checkbox"
+          className="switch"
+          checked={wifi.showQr}
+          onChange={(e) => store.setShowQr(e.target.checked)}
+        />
+      </label>
+    </div>
+  )
+}
+
+/** Wi-Fi Cast local (QR + URL para cualquier Smart TV/navegador) y teles DLNA. */
+function WifiCastSection() {
+  const wifi = useCast((s) => s.wifi)
+  const castSession = useCast((s) => s.session)
+  const store = useCast.getState()
+  const [copied, setCopied] = useState(false)
+  const [dlnaErr, setDlnaErr] = useState<string | null>(null)
+  const activeCast = Boolean(castSession || wifi.running || wifi.activeDlnaId)
+
+  const copyUrl = () => {
+    if (!wifi.joinUrl) return
+    void navigator.clipboard.writeText(wifi.joinUrl).then(() => {
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1800)
+    })
+  }
+
+  return (
+    <>
+      <h3 className="devices-section">Wi‑Fi Cast · Pantalla sin cables</h3>
+      {activeCast && <CastDisplayControlsCard />}
+      <div className="wifi-cast-card">
+        <div className="wifi-cast-top">
+          <span className="device-icon">
+            <Icon name="qr_code_2" size={22} filled={wifi.running} />
+          </span>
+          <span className="device-text">
+            <b>Pantalla web / Smart TV (4 modos)</b>
+            <small>
+              {wifi.running
+                ? wifi.clientCount > 0
+                  ? `${wifi.clientCount} pantalla(s) conectada(s)`
+                  : 'Listo: escanea el QR o abre la URL'
+                : 'Música, Letra, Canvas y Video en cualquier navegador'}
+            </small>
+          </span>
+          <button
+            type="button"
+            className={`btn ${wifi.running ? 'outlined' : 'tonal'}`}
+            onClick={() => (wifi.running ? store.stopWifi() : void store.startWifi())}
+          >
+            {wifi.running ? 'Detener' : 'Activar'}
+          </button>
+        </div>
+
+        {wifi.running && wifi.joinUrl && (
+          <div className="wifi-cast-qr-row">
+            {wifi.qrDataUrl && <img className="wifi-cast-qr" src={wifi.qrDataUrl} alt="QR de Wi-Fi Cast" />}
+            <div className="wifi-cast-url-col">
+              <code>{wifi.joinUrl}</code>
+              <div className="wifi-cast-btns">
+                <button type="button" className="chip" onClick={copyUrl}>
+                  <Icon name={copied ? 'check' : 'content_copy'} size={14} />
+                  {copied ? 'Copiada' : 'Copiar URL'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {wifi.dlnaDevices.length > 0 && (
+        <ul className="devices-list">
+          {wifi.dlnaDevices.map((tv) => {
+            const on = wifi.activeDlnaId === tv.id
+            return (
+              <li key={tv.id} className={`device-block cast${on ? ' casting' : ''}`}>
+                <div className={`device-row${on ? ' current' : ''}`}>
+                  <button
+                    className="device-main"
+                    disabled={on}
+                    onClick={() => {
+                      setDlnaErr(null)
+                      void store.connectDlna(tv.id).then((r) => !r.ok && r.message && setDlnaErr(r.message))
+                    }}
+                  >
+                    <span className="device-icon">
+                      <Icon name="tv" size={22} filled={on} />
+                    </span>
+                    <span className="device-text">
+                      <b>{tv.name}</b>
+                      <small>{on ? 'Transmitiendo por DLNA' : `Smart TV DLNA · ${tv.ip}`}</small>
+                    </span>
+                  </button>
+                  {on && (
+                    <button className="icon-btn" aria-label="Detener TV DLNA" onClick={() => store.stopDlna()}>
+                      <Icon name="close" size={20} />
+                    </button>
+                  )}
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {dlnaErr && <small className="error-text" style={{ paddingInline: 8 }}>{dlnaErr}</small>}
+    </>
+  )
+}
+
 /** Franja encima del reproductor mientras hay otro dispositivo en juego, y el aviso de control. */
 export function ConnectStrip() {
   const role = useConnect((s) => s.role)
@@ -628,6 +849,7 @@ export function ConnectStrip() {
   const notice = useConnect((s) => s.notice)
   const toast = useConnect((s) => s.toast)
   const castSession = useCast((s) => s.session)
+  const wifi = useCast((s) => s.wifi)
   const store = useConnect.getState()
 
   const bubble = toast ? (
@@ -649,6 +871,26 @@ export function ConnectStrip() {
           </span>
           <button onClick={() => cast.bringHere()}>Traer aquí</button>
           <button onClick={() => cast.disconnect()}>Desconectar</button>
+        </div>
+      </>
+    )
+  }
+
+  if (wifi.activeDlnaId || wifi.clientCount > 0) {
+    const cast = useCast.getState()
+    const dlnaName = wifi.dlnaDevices.find((d) => d.id === wifi.activeDlnaId)?.name
+    const modeLabel = CAST_MODES.find((m) => m.id === wifi.mode)?.label ?? 'Música'
+    return (
+      <>
+        {bubble}
+        <div className="connect-strip cast" role="status">
+          <Icon name="cast_connected" size={18} />
+          <span>
+            {dlnaName
+              ? `Wi‑Fi Cast · ${dlnaName} (${modeLabel})`
+              : `Wi‑Fi Cast · ${wifi.clientCount} pantalla(s) (${modeLabel})`}
+          </span>
+          <button onClick={() => (wifi.activeDlnaId ? cast.stopDlna() : cast.stopWifi())}>Detener</button>
         </div>
       </>
     )

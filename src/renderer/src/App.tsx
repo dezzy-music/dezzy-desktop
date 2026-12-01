@@ -26,6 +26,9 @@ import { useConnect } from './store/connect'
 import { ConnectStrip } from './components/DevicesPanel'
 import { startDesktopBridge } from './lib/desktopBridge'
 import { DezzyBackdrop } from './components/DezzyBackdrop'
+import { LiquidGlassLayer } from './components/LiquidGlassLayer'
+import { MagicMotion } from './components/MagicMotion'
+import { UpdateBanner } from './components/UpdateBanner'
 
 export function App() {
   const init = useAccounts((s) => s.init)
@@ -51,6 +54,7 @@ export function App() {
   if (!onboardingDone) {
     return (
       <div className="app">
+        <MagicMotion />
         <TitleBar />
         <WelcomeScreen />
       </div>
@@ -59,11 +63,14 @@ export function App() {
 
   return (
     <div className={`app${libCollapsed ? ' lib-collapsed' : ''}`}>
+      <MagicMotion />
       <DezzyBackdrop />
       <AppBar />
       <div className="app-body">
         <LibraryPanel />
         <main className="panel main">
+          <LiquidGlassLayer borderRadius={20} subtle />
+          <UpdateBanner />
           {route === 'home' && <HomeScreen />}
           {route === 'search' && <SearchScreen />}
           {route === 'library' && <LibraryScreen />}

@@ -215,18 +215,92 @@ export async function buildPersonalSet(): Promise<DjPick[]> {
   return diversify(out)
 }
 
-/** Sesión a partir de una petición («algo tranquilo para trabajar»). `query`: lo que se busca. */
+/** Palabras que no dicen nada de la música que se quiere («elige tu vibra para esta noche»). */
+const EMPTY_WORDS = new Set([
+  'vibra', 'vibras', 'vibe', 'vibes', 'elige', 'eligeme', 'ponme', 'quiero', 'algo', 'para', 'esta', 'este',
+  'estos', 'estas', 'noche', 'tarde', 'manana', 'musica', 'canciones', 'cancion', 'mezcla', 'sesion',
+  'playlist', 'lista', 'como', 'unos', 'unas', 'the', 'for', 'some', 'music', 'songs', 'tonight', 'your', 'mood',
+])
+
+/** Palabras con contenido de la petición, sin tildes. */
+export function requestWords(text: string): string[] {
+  return [...new Set(fold(text).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 4 && !EMPTY_WORDS.has(w)))]
+}
+
+/**
+ * La canción sólo «encaja» porque su título repite palabras de la petición (pides «tu vibra» y
+ * sale una canción que se llama «Vibra»). Si la palabra está en el artista, sí vale: «pon Peso Pluma».
+ */
+function literalMatch(track: Track, words: string[]): boolean {
+  const title = fold(track.title)
+  const artist = fold(track.artists)
+  return words.some((w) => title.includes(w) && !artist.includes(w))
+}
+
+/** Canciones de las playlists que mejor encajan con `query`: traen el ambiente, no el texto. */
+async function vibeTracks(playlists: { id: string }[]): Promise<Track[]> {
+  const pages = await Promise.all(
+    playlists.slice(0, 3).map((pl) =>
+      window.dezzy.music
+        .collection('playlist', pl.id)
+        .then((r) => (r.ok ? r.tracks.slice(0, 25) : []))
+        .catch(() => [] as Track[]),
+    ),
+  )
+  // Intercaladas: una de cada playlist, para no depender de una sola.
+  const out: Track[] = []
+  for (let i = 0; i < Math.max(0, ...pages.map((p) => p.length)); i++) for (const page of pages) if (page[i]) out.push(page[i])
+  return out
+}
+
+/**
+ * Sesión a partir de una petición o vibra («algo tranquilo para trabajar»). `query`: lo que se busca.
+ * Antes se buscaban canciones con el texto tal cual y salían títulos o artistas con «vibra». Ahora el
+ * ambiente sale de playlists de ese estilo, se quitan las que sólo coinciden por el título, se ordena
+ * por tus artistas y se mezclan algunas tuyas que van con esa vibra. Sin palabras con contenido
+ * («elige tu vibra»), es tu sesión de siempre.
+ */
 export async function buildRequestSet(request: string, query: string): Promise<DjPick[]> {
-  const res = await window.dezzy.music.search(query).catch(() => null)
-  const songs = res?.ok ? res.songs.filter((t) => t.videoId && !FILLER.test(t.title)).slice(0, 8) : []
-  if (!songs.length) return []
-  const radios = await Promise.all(songs.slice(0, 2).map((t) => window.dezzy.music.upNext(t.videoId!).catch(() => [] as Track[])))
+  const words = requestWords(request)
+  if (!words.length && !requestWords(query).length) return buildPersonalSet()
+
+  const [res, top] = await Promise.all([
+    window.dezzy.music.search(query).catch(() => null),
+    window.dezzy.history.top(150).catch(() => [] as PlayCount[]),
+  ])
+  if (!res?.ok) return []
+  const fromLists = await vibeTracks(res.playlists)
+  const usable = (t: Track) => !!t.videoId && !FILLER.test(t.title) && !literalMatch(t, words)
+  let pool = [...fromLists, ...res.songs.slice(0, 8)].filter(usable)
+  if (pool.length < 8) {
+    // Pocas playlists: la radio de las mejores canciones encontradas.
+    const radios = await Promise.all(pool.slice(0, 2).map((t) => window.dezzy.music.upNext(t.videoId!).catch(() => [] as Track[])))
+    pool = [...pool, ...radios.flat().filter(usable)]
+  }
+  if (!pool.length) return []
+
+  const topArtists = new Map<string, number>()
+  for (const p of top) for (const k of artistKeys(p.track.artists)) topArtists.set(k, (topArtists.get(k) ?? 0) + p.plays)
+  const affinity = (t: Track) => Math.max(0, ...artistKeys(t.artists).map((k) => topArtists.get(k) ?? 0))
   const reason = `Lo ha pedido: «${request}».`
-  const picks: DjPick[] = [...songs, ...radios.flat().filter((t) => !FILLER.test(t.title))].map((track) => ({
-    track,
-    kind: 'request',
-    seed: null,
-    reason,
-  }))
-  return diversify(picks, 30, 3)
+  const ranked = noisy(pool, (t) => 1 + 0.3 * Math.min(affinity(t), 10)).map((track): DjPick => {
+    const a = affinity(track)
+    return {
+      track,
+      kind: 'request',
+      seed: null,
+      reason: a >= 3 ? `Va con lo que pidió («${request}») y es de ${track.artists.split(',')[0]}, a quien escucha mucho.` : reason,
+    }
+  })
+
+  // Tuyas que van con la vibra: de los artistas que trae la sesión.
+  const vibeArtists = new Set(pool.flatMap((t) => artistKeys(t.artists)))
+  const inPool = new Set(pool.map((t) => t.videoId))
+  const mine = top
+    .filter((p) => p.track.videoId && !inPool.has(p.track.videoId) && artistKeys(p.track.artists).some((k) => vibeArtists.has(k)))
+    .slice(0, 6)
+    .map((p): DjPick => ({ track: p.track, kind: 'favorites', seed: null, reason: 'Es de las suyas y va con lo que pidió.' }))
+  const mixed = [...ranked]
+  mine.forEach((pick, i) => mixed.splice(Math.min(mixed.length, 2 + i * 4), 0, pick))
+  return diversify(mixed, 30, 2)
 }

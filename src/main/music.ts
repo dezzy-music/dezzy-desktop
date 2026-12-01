@@ -2,6 +2,7 @@ import { app } from 'electron'
 import { Innertube, Log, Parser, YTNodes } from 'youtubei.js'
 import type {
   ArtistResult,
+  CollectionPageResult,
   CollectionResult,
   HomeResult,
   LibraryShelf,
@@ -13,6 +14,7 @@ import type {
 } from '@shared/music'
 import type { MyPlaylist, PlaylistPrivacy, PlaylistResult, TimeTrip } from '@shared/sections'
 import { getAccount } from './accountStore'
+import { innertubeFetch } from './innertubeFetch'
 import { topOfYear } from './history'
 
 // youtubei.js avisa de cada clase nueva de la interfaz de YouTube; sólo interesan los errores.
@@ -33,7 +35,12 @@ let client: { cookie: string | null; yt: Promise<Innertube> } | null = null
 export function youtubeClient(): Promise<Innertube> {
   const cookie = getAccount('youtube')?.secret ?? null
   if (!client || client.cookie !== cookie) {
-    const yt = Innertube.create({ retrieve_player: false, ...locale(), ...(cookie ? { cookie } : {}) })
+    const yt = Innertube.create({
+      retrieve_player: false,
+      fetch: innertubeFetch,
+      ...locale(),
+      ...(cookie ? { cookie } : {})
+    })
     yt.catch(() => {
       if (client?.yt === yt) client = null
     })
@@ -94,7 +101,7 @@ let anonymous: Promise<Innertube> | null = null
 /** Cliente sin cuenta: respaldo cuando la respuesta con sesión no se puede leer. */
 function anonymousClient(): Promise<Innertube> {
   if (!anonymous) {
-    anonymous = Innertube.create({ retrieve_player: false, ...locale() })
+    anonymous = Innertube.create({ retrieve_player: false, fetch: innertubeFetch, ...locale() })
     anonymous.catch(() => {
       anonymous = null
     })
@@ -253,6 +260,22 @@ export async function matchTrack(title: string, artists: string, duration: numbe
   return [...candidates].sort((a, b) => score(b) - score(a))[0].videoId
 }
 
+type YouTubePlaylistPage = Awaited<ReturnType<Innertube['music']['getPlaylist']>>
+const MAX_PLAYLIST_CURSORS = 24
+const playlistContinuations = new Map<string, YouTubePlaylistPage>()
+let playlistCursorSeq = 0
+
+function storePlaylistCursor(page: YouTubePlaylistPage): string | null {
+  if (!page.has_continuation) return null
+  if (playlistContinuations.size >= MAX_PLAYLIST_CURSORS) {
+    const oldest = playlistContinuations.keys().next().value
+    if (oldest) playlistContinuations.delete(oldest)
+  }
+  const token = `ytc:${++playlistCursorSeq}`
+  playlistContinuations.set(token, page)
+  return token
+}
+
 export async function getCollection(kind: 'album' | 'playlist', id: string): Promise<CollectionResult> {
   try {
     const yt = await youtubeClient()
@@ -269,15 +292,11 @@ export async function getCollection(kind: 'album' | 'playlist', id: string): Pro
         subtitle: header?.strapline_text_one?.toString() || header?.subtitle?.toString() || '',
         thumbnail,
         tracks: nonNull(album.contents.map((n) => toTrack(n, thumbnail, title))),
+        cursor: null,
       }
     }
-    let playlist = await yt.music.getPlaylist(id)
+    const playlist = await yt.music.getPlaylist(id)
     const header = playlist.header as any
-    const items = [...(playlist.items ?? [])]
-    for (let i = 0; i < 4 && playlist.has_continuation; i++) {
-      playlist = await playlist.getContinuation()
-      items.push(...(playlist.items ?? []))
-    }
     return {
       ok: true,
       id,
@@ -285,7 +304,24 @@ export async function getCollection(kind: 'album' | 'playlist', id: string): Pro
       title: header?.title?.toString() ?? '',
       subtitle: header?.strapline_text_one?.toString() || header?.subtitle?.toString() || header?.author?.name || '',
       thumbnail: pickThumb(header?.thumbnail?.contents ?? header?.thumbnails),
-      tracks: nonNull(items.map((n) => toTrack(n))),
+      tracks: nonNull((playlist.items ?? []).map((n) => toTrack(n))),
+      cursor: storePlaylistCursor(playlist),
+    }
+  } catch (error) {
+    return { ok: false, message: message(error) }
+  }
+}
+
+export async function getCollectionMore(cursor: string): Promise<CollectionPageResult> {
+  const page = playlistContinuations.get(cursor)
+  if (!page) return { ok: false, message: 'Sesión de paginación caducada; vuelve a abrir la lista' }
+  try {
+    const next = await page.getContinuation()
+    playlistContinuations.delete(cursor)
+    return {
+      ok: true,
+      tracks: nonNull((next.items ?? []).map((n) => toTrack(n))),
+      cursor: storePlaylistCursor(next),
     }
   } catch (error) {
     return { ok: false, message: message(error) }
@@ -439,12 +475,25 @@ export async function catalogLyrics(videoId: string): Promise<string | null> {
 }
 
 /** Me gusta / quitar me gusta con la cuenta vinculada; false si no hay sesión. */
+/**
+ * Me gusta en la cuenta vinculada, con el cliente de YouTube Music (WEB_REMIX), igual que el móvil.
+ * `yt.interact.like` usa el cliente TV, que con la sesión por cookies responde 400: el corazón se
+ * pintaba aquí pero nunca llegaba a la lista «Me gusta» ni, por tanto, al móvil.
+ */
 export async function setLiked(videoId: string, liked: boolean): Promise<boolean> {
   const yt = await youtubeClient()
-  if (!yt.session.logged_in) return false
-  if (liked) await yt.interact.like(videoId)
-  else await yt.interact.removeRating(videoId)
-  return true
+  if (!yt.session.logged_in) {
+    console.warn('[likes] sin cuenta vinculada: el me gusta se queda en este ordenador', videoId)
+    return false
+  }
+  try {
+    await yt.actions.execute(liked ? '/like/like' : '/like/removelike', { client: 'YTMUSIC', target: { videoId } })
+    console.info(`[likes] ${liked ? 'me gusta' : 'quitado'} en la cuenta`, videoId)
+    return true
+  } catch (error) {
+    console.error(`[likes] no se pudo ${liked ? 'dar' : 'quitar'} el me gusta`, videoId, error)
+    throw error
+  }
 }
 
 /**

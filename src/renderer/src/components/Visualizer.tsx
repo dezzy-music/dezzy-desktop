@@ -1,74 +1,35 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Track } from '@shared/music'
-import { getAnalyser, usePlayer } from '../store/player'
+import {
+  createVisualizerStates,
+  drawVisualizer,
+  FakeSpectrum,
+  LiveSpectrum,
+  VISUALIZER_STYLES,
+  visualizerPaletteOf,
+  type VisualizerStyleId,
+} from '../lib/visualizerEngine'
+import { useConnect } from '../store/connect'
+import { audioLoaded, getAnalyser, usePlayer } from '../store/player'
+import { useSettings } from '../store/settings'
 import { Icon } from './Icon'
-import { useSettings, type Settings } from '../store/settings'
 
-type Mode = Settings['vizMode']
-type RGB = [number, number, number]
-
-function hexToRgb(hex: string): RGB {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim())
-  if (!m) return [230, 80, 110]
-  const n = parseInt(m[1], 16)
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
-}
-
-/** Gira el tono del color (grados) y lo aclara un poco para que brille sobre negro. */
-function shiftHue([r, g, b]: RGB, deg: number, lift: number): RGB {
-  const max = Math.max(r, g, b) / 255
-  const min = Math.min(r, g, b) / 255
-  let h = 0
-  const l = (max + min) / 2
-  const d = max - min
-  const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1))
-  if (d) {
-    const rr = r / 255
-    const gg = g / 255
-    const bb = b / 255
-    if (max === rr) h = ((gg - bb) / d) % 6
-    else if (max === gg) h = (bb - rr) / d + 2
-    else h = (rr - gg) / d + 4
-    h *= 60
-  }
-  h = (h + deg + 360) % 360
-  const L = Math.min(0.8, Math.max(0.55, l + lift))
-  const S = Math.max(0.65, s)
-  const c = (1 - Math.abs(2 * L - 1)) * S
-  const x = c * (1 - Math.abs(((h / 60) % 2) - 1))
-  const m0 = L - c / 2
-  const [a, b2, c2] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x]
-  return [Math.round((a + m0) * 255), Math.round((b2 + m0) * 255), Math.round((c2 + m0) * 255)]
-}
-
-const mix = (a: RGB, b: RGB, t: number): string => a.map((v, i) => Math.round(v + (b[i] - v) * t)).join(',')
-
-interface SpherePt {
-  x: number
-  y: number
-  z: number
-  ph: number
-  spike: boolean
-}
-interface GalaxyPt {
-  rr: number
-  a: number
-  h: number
-  s: number
-}
-interface TunnelPt {
-  a: number
-  z: number
-  r: number
-}
-
-/** Visualizador ✨: esfera, galaxia o túnel de partículas al ritmo de la canción. F11 pantalla completa, Esc sale. */
+/**
+ * Visualizador ✨ de pantalla completa: mismos 4 estilos de Android (Esfera, Cordillera, Túnel y
+ * Espejo) alimentados con la FFT real de Web Audio. F11 pantalla completa, ←/→ cambia de estilo, Esc sale.
+ */
 export function Visualizer({ track, tint, onClose }: { track: Track; tint: string; onClose(): void }) {
-  const mode: Mode = useSettings((st) => st.vizMode)
+  const mode = useSettings((st) => st.vizMode)
+  const setSetting = useSettings((st) => st.set)
   const [chrome, setChrome] = useState(true)
   const canvas = useRef<HTMLCanvasElement>(null)
   const root = useRef<HTMLDivElement>(null)
   const playing = usePlayer((s) => s.status === 'playing')
+  const remoteRole = useConnect((s) => s.role === 'remote')
+  const playingRef = useRef(playing)
+  playingRef.current = playing
+  const remoteRef = useRef(remoteRole)
+  remoteRef.current = remoteRole
 
   // Los controles se esconden tras 2,5 s sin mover el ratón.
   useEffect(() => {
@@ -86,6 +47,12 @@ export function Visualizer({ track, tint, onClose }: { track: Track; tint: strin
   }, [])
 
   useEffect(() => {
+    const cycle = (delta: number) => {
+      const cur = useSettings.getState().vizMode
+      const idx = VISUALIZER_STYLES.findIndex((s) => s.id === cur)
+      const next = VISUALIZER_STYLES[(Math.max(0, idx) + delta + VISUALIZER_STYLES.length) % VISUALIZER_STYLES.length]
+      useSettings.getState().set('vizMode', next.id)
+    }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation()
@@ -96,6 +63,12 @@ export function Visualizer({ track, tint, onClose }: { track: Track; tint: strin
         e.stopPropagation()
         if (document.fullscreenElement) void document.exitFullscreen()
         else void root.current?.requestFullscreen()
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault()
+        cycle(1)
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault()
+        cycle(-1)
       }
     }
     window.addEventListener('keydown', onKey, true)
@@ -106,197 +79,50 @@ export function Visualizer({ track, tint, onClose }: { track: Track; tint: strin
     const c = canvas.current
     const ctx = c?.getContext('2d')
     if (!c || !ctx) return
+
     const analyser = getAnalyser()
-    const freq = new Uint8Array(analyser?.frequencyBinCount ?? 512)
-    const base = hexToRgb(tint)
-    // Colores sacados de la portada: el suyo, uno vecino y uno claro para el núcleo.
-    const PAL: [RGB, RGB, RGB] = [shiftHue(base, 0, 0.15), shiftHue(base, 40, 0.2), shiftHue(base, -25, 0.35)]
-
-    const sphere: SpherePt[] = []
-    const galaxy: GalaxyPt[] = []
-    const tunnel: TunnelPt[] = []
-    if (mode === 'sphere') {
-      const N = 1800
-      for (let i = 0; i < N; i++) {
-        const y = 1 - (i / (N - 1)) * 2
-        const r = Math.sqrt(1 - y * y)
-        const th = i * 2.39996
-        sphere.push({ x: Math.cos(th) * r, y, z: Math.sin(th) * r, ph: Math.random() * 6.28, spike: i % 9 === 0 })
-      }
-    } else if (mode === 'galaxy') {
-      for (let i = 0; i < 2600; i++) {
-        const rr = Math.pow(Math.random(), 0.7)
-        const arm = i % 3
-        galaxy.push({ rr, a: arm * 2.094 + rr * 5.2 + (Math.random() - 0.5) * 0.5, h: (Math.random() - 0.5) * 0.08 * (1 - rr), s: Math.random() })
-      }
-    } else {
-      for (let i = 0; i < 1600; i++) tunnel.push({ a: Math.random() * 6.28, z: Math.random(), r: 0.8 + Math.random() * 0.6 })
-    }
-
-    // Portada en el centro del túnel.
-    const cover = new Image()
-    cover.referrerPolicy = 'no-referrer'
-    if (track.thumbnail) cover.src = track.thumbnail
-
-    const rings: number[] = []
-    let W = 0
-    let H = 0
+    const live = new LiveSpectrum()
+    const fake = new FakeSpectrum()
+    const states = createVisualizerStates()
+    const pal = visualizerPaletteOf(tint)
+    const start = performance.now()
     let raf = 0
-    let last = performance.now()
-    let smoothBass = 0
-    let avgBass = 0
-    let smoothHi = 0
-    let lastBeat = 0
 
     const frame = (now: number) => {
-      const d = Math.min(2, window.devicePixelRatio || 1)
-      const w = Math.max(1, Math.round(c.clientWidth * d))
-      const h = Math.max(1, Math.round(c.clientHeight * d))
-      if (w !== W || h !== H) {
-        W = c.width = w
-        H = c.height = h
+      const dpr = Math.min(2, window.devicePixelRatio || 1)
+      const w = Math.max(1, c.clientWidth)
+      const h = Math.max(1, c.clientHeight)
+      const pw = Math.round(w * dpr)
+      const ph = Math.round(h * dpr)
+      if (c.width !== pw || c.height !== ph) {
+        c.width = pw
+        c.height = ph
       }
-      const t = now / 1000
-      const dt = Math.min(0.05, (now - last) / 1000)
-      last = now
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
 
-      // Graves (bins 1-11) y agudos del analizador; sin analizador, un pulso suave a 118 bpm.
-      let bass: number
-      let hi: number
-      if (analyser) {
-        analyser.getByteFrequencyData(freq)
-        let b = 0
-        for (let i = 1; i < 12; i++) b += freq[i]
-        b /= 11 * 255
-        let x = 0
-        for (let i = 80; i < 160; i++) x += freq[i]
-        x /= 80 * 255
-        smoothBass += (b - smoothBass) * 0.3
-        smoothHi += (x - smoothHi) * 0.25
-        avgBass += (b - avgBass) * 0.02
-        bass = Math.min(1, smoothBass * 1.25)
-        hi = Math.min(1, smoothHi * 2.2)
-        // Golpe: los graves saltan por encima de su media.
-        if (b > 0.35 && b > avgBass * 1.25 && now - lastBeat > 260) {
-          lastBeat = now
-          rings.push(0)
-        }
+      const t = (now - start) / 1000
+      const hasLocalAudio = Boolean(analyser && audioLoaded() && !remoteRef.current)
+      let bands: Float32Array
+      let loudness: number
+      if (hasLocalAudio) {
+        live.update(analyser, playingRef.current)
+        bands = live.bands
+        loudness = live.loudness
+      } else if (playingRef.current) {
+        // Modo mando remoto o sin grafo Web Audio: ritmo sintético mientras suena allí.
+        fake.step(t)
+        bands = fake.bands
+        loudness = fake.loudness
       } else {
-        const beatPos = (t * 118) / 60
-        bass = Math.exp(-(beatPos % 1) * 6)
-        hi = 0.5 + 0.5 * Math.sin(t * 11)
-        if (now - lastBeat > 508) {
-          lastBeat = now
-          rings.push(0)
-        }
+        live.update(null, false)
+        bands = live.bands
+        loudness = live.loudness
       }
 
-      const k = W / 1200
-      ctx.globalCompositeOperation = 'source-over'
-      ctx.fillStyle = mode === 'sphere' ? 'rgba(9,6,8,.55)' : 'rgba(9,6,8,.28)'
-      ctx.fillRect(0, 0, W, H)
-      const cx = W / 2
-      const cy = H * 0.47
-      const S = Math.min(W, H)
-      // Halo del color de la portada, respirando con los graves.
-      const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, S * (0.6 + bass * 0.2))
-      glow.addColorStop(0, `rgba(${base.join(',')},${0.05 + bass * 0.06})`)
-      glow.addColorStop(1, 'rgba(0,0,0,0)')
-      ctx.fillStyle = glow
-      ctx.fillRect(0, 0, W, H)
-      ctx.globalCompositeOperation = 'lighter'
-
-      if (mode === 'sphere') {
-        const ry = t * 0.35
-        const rx = 0.35 + Math.sin(t * 0.2) * 0.15
-        const cyy = Math.cos(ry)
-        const syy = Math.sin(ry)
-        const cxx = Math.cos(rx)
-        const sxx = Math.sin(rx)
-        for (const p of sphere) {
-          let m = 1 + 0.22 * bass + 0.04 * hi * Math.sin(p.ph * 5 + t * 6)
-          if (p.spike) m += 0.55 * bass
-          const x = p.x * m
-          const y = p.y * m
-          const z = p.z * m
-          const x1 = x * cyy + z * syy
-          const z1 = -x * syy + z * cyy
-          const y1 = y * cxx - z1 * sxx
-          const z2 = y * sxx + z1 * cxx
-          const sc = ((S * 0.34) / (z2 + 2.6)) * 2.6
-          const depth = (z2 + 1.5) / 3
-          ctx.fillStyle = `rgba(${mix(PAL[0], PAL[1], (p.y + 1) / 2)},${0.25 + 0.6 * (1 - depth)})`
-          const s = (p.spike ? 2.6 : 1.6) * (1.4 - depth) * k
-          ctx.fillRect(cx + x1 * sc, cy + y1 * sc, s, s)
-        }
-      } else if (mode === 'galaxy') {
-        const ct = Math.cos(1.05)
-        const st = Math.sin(1.05)
-        for (const p of galaxy) {
-          const a = p.a + t * 0.35 * (1.2 - p.rr * 0.6)
-          const r = p.rr * (1 + 0.18 * bass * (1 - p.rr * 0.5))
-          const x = Math.cos(a) * r
-          const z = Math.sin(a) * r
-          const y = p.h
-          const y1 = y * ct - z * st
-          const z1 = y * st + z * ct
-          const sc = ((S * 0.62) / (z1 + 2.4)) * 2.4
-          ctx.fillStyle = `rgba(${mix(PAL[2], PAL[p.s > 0.5 ? 0 : 1], Math.min(1, p.rr * 1.6))},${p.rr < 0.18 ? 0.5 + 0.5 * bass : 0.55})`
-          const s = (1.2 + (p.rr < 0.15 ? 1.6 * bass : 0) + (p.s > 0.92 ? hi : 0)) * k
-          ctx.fillRect(cx + x * sc, cy + y1 * sc, s, s)
-        }
-      } else {
-        const speed = 0.18 + bass * 1.1
-        for (const p of tunnel) {
-          p.z -= speed * dt
-          if (p.z < 0.03) {
-            p.z = 1
-            p.a = Math.random() * 6.28
-          }
-          const R = p.r * (1 + 0.06 * Math.sin(p.a * 6 + t * 2))
-          const sc = (S * 0.09) / p.z
-          ctx.fillStyle = `rgba(${mix(PAL[1], PAL[0], p.z)},${Math.min(1, (1 - p.z) * 1.2)})`
-          const s = (1 - p.z) * 3.2 * k + 0.6
-          ctx.fillRect(cx + Math.cos(p.a + t * 0.2) * R * sc, cy + Math.sin(p.a + t * 0.2) * R * sc, s, s)
-        }
-        for (let i = rings.length - 1; i >= 0; i--) {
-          rings[i] += dt * 0.9
-          const r = rings[i]
-          if (r > 1) {
-            rings.splice(i, 1)
-            continue
-          }
-          ctx.strokeStyle = `rgba(${PAL[2].join(',')},${(1 - r) * 0.5})`
-          ctx.lineWidth = 2 * k
-          ctx.beginPath()
-          ctx.arc(cx, cy, S * (0.12 + r * 0.5), 0, 6.28)
-          ctx.stroke()
-        }
-        ctx.globalCompositeOperation = 'source-over'
-        const cs = S * (0.17 + 0.02 * bass)
-        ctx.save()
-        ctx.shadowColor = `rgba(${PAL[0].join(',')},.6)`
-        ctx.shadowBlur = 40 * bass * k + 10
-        ctx.beginPath()
-        ctx.roundRect(cx - cs, cy - cs, cs * 2, cs * 2, cs * 0.12)
-        if (cover.complete && cover.naturalWidth) {
-          ctx.fillStyle = '#000'
-          ctx.fill()
-          ctx.shadowColor = 'transparent'
-          ctx.clip()
-          ctx.drawImage(cover, cx - cs, cy - cs, cs * 2, cs * 2)
-        } else {
-          const g = ctx.createLinearGradient(cx - cs, cy - cs, cx + cs, cy + cs)
-          g.addColorStop(0, `rgb(${PAL[2].join(',')})`)
-          g.addColorStop(1, `rgb(${PAL[0].join(',')})`)
-          ctx.fillStyle = g
-          ctx.fill()
-        }
-        ctx.restore()
-      }
-      if (mode !== 'tunnel') rings.length = 0
+      drawVisualizer(mode, ctx, w, h, t, bands, loudness, pal, states)
       raf = requestAnimationFrame(frame)
     }
+
     raf = requestAnimationFrame(frame)
     return () => cancelAnimationFrame(raf)
   }, [mode, tint, track])
@@ -305,8 +131,21 @@ export function Visualizer({ track, tint, onClose }: { track: Track; tint: strin
     <div ref={root} className={`viz${chrome ? '' : ' calm'}`} role="dialog" aria-label="Visualizador">
       <canvas ref={canvas} aria-hidden="true" />
       <div className="viztop">
-        <span />
-        <span className="vizhint">F11 pantalla completa · Esc salir</span>
+        <span className="vizstyles" role="radiogroup" aria-label="Estilo de visualizador">
+          {VISUALIZER_STYLES.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              role="radio"
+              aria-checked={mode === s.id}
+              className={mode === s.id ? 'on' : undefined}
+              onClick={() => setSetting('vizMode', s.id as VisualizerStyleId)}
+            >
+              {s.label}
+            </button>
+          ))}
+        </span>
+        <span className="vizhint">←/→ estilo · F11 pantalla completa · Esc salir</span>
         <button className="dzib" aria-label="Cerrar visualizador" onClick={onClose}>
           <Icon name="close" />
         </button>

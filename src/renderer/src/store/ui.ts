@@ -19,7 +19,7 @@ export type Route =
   | 'dj'
 
 /** Playlist o álbum abierto; título y portada se muestran mientras carga. */
-export type SettingsSection = 'link' | 'appearance' | 'player' | 'downloads' | 'shortcuts' | 'integrations' | 'windows' | 'dj' | 'about'
+export type SettingsSection = 'link' | 'appearance' | 'player' | 'downloads' | 'shortcuts' | 'integrations' | 'windows' | 'dj' | 'logs' | 'about'
 
 export interface OpenCollection {
   kind: 'album' | 'playlist'
@@ -88,8 +88,10 @@ interface UiStore {
   nowPlaying: boolean
   /** Visualizador abierto (desde Reproduciendo o el menú «Más»). */
   visualizer: boolean
-  /** Hoja «Compartir» abierta, con la letra si viene de ella. */
-  share: { kind: ShareKind; lines: LyricLine[] | null } | null
+  /** Matrix de Códec y DSP abierto (desde NowPlaying o PlayerBar). */
+  codecMatrix: boolean
+  /** Hoja «Compartir» abierta, con la letra y versos elegidos si viene de ella. */
+  share: { kind: ShareKind; lines: LyricLine[] | null; selectedLines?: string[]; translatedLines?: string[] | null } | null
   /** «Tu biblioteca» plegada a una columna de portadas. */
   libCollapsed: boolean
   /** Apartado de Ajustes que se abre la próxima vez. */
@@ -116,7 +118,8 @@ interface UiStore {
   toggleNowPanel(open?: boolean): void
   setNowPlaying(open: boolean): void
   setVisualizer(open: boolean): void
-  openShare(kind: ShareKind, lines?: LyricLine[] | null): void
+  setCodecMatrix(open: boolean): void
+  openShare(kind: ShareKind, lines?: LyricLine[] | null, selectedLines?: string[], translatedLines?: string[] | null): void
   closeShare(): void
   toggleLibrary(): void
   /** Pestaña del panel derecho que se pide abrir (la tarjeta del DJ en Inicio abre «DJ»). */
@@ -137,6 +140,7 @@ export const useUi = create<UiStore>((set) => ({
   mapFocus: null,
   queueOpen: false,
   visualizer: false,
+  codecMatrix: false,
   share: null,
   nowPanelOpen: readNowPanel(),
   nowPlaying: false,
@@ -218,8 +222,11 @@ export const useUi = create<UiStore>((set) => ({
   setVisualizer(visualizer) {
     set({ visualizer })
   },
-  openShare(kind, lines = null) {
-    set({ share: { kind, lines } })
+  setCodecMatrix(codecMatrix) {
+    set({ codecMatrix })
+  },
+  openShare(kind, lines = null, selectedLines, translatedLines) {
+    set({ share: { kind, lines, selectedLines, translatedLines } })
   },
   closeShare() {
     set({ share: null })

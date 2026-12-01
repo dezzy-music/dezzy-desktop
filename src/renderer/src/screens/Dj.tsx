@@ -1,17 +1,79 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import CrystalizedBall from '../components/CrystalizedBall'
 import { Icon } from '../components/Icon'
+import { LiquidGlassLayer } from '../components/LiquidGlassLayer'
 import { hiRes } from '../lib/art'
+import { paletteSeed } from '../lib/palette'
 import { blockAt, DJ_SOURCE, KIND_ICON, KIND_LABEL, useDj } from '../store/dj'
-import { usePlayer } from '../store/player'
+import { currentTrack, usePlayer } from '../store/player'
 import { useSettings } from '../store/settings'
 import { useUi } from '../store/ui'
 import type { DjBlock } from '../lib/djSet'
 
 const TONES = ['dj-t1', 'dj-t2', 'dj-t3', 'dj-t4']
 
-/** El orbe del DJ: late mientras habla. */
+function useOrbTheme(): { color: string; theme: 'dark' | 'light' } {
+  const palette = useSettings((s) => s.palette)
+  const theme = useSettings((s) => s.theme)
+  const pureBlack = useSettings((s) => s.pureBlack)
+  const interfaceTheme = useSettings((s) => s.interfaceTheme)
+  const dynamicColor = useSettings((s) => s.dynamicColor)
+  const trackThumb = usePlayer((s) => currentTrack(s)?.thumbnail)
+  const [resolved, setResolved] = useState<{ color: string; theme: 'dark' | 'light' }>(() => ({
+    color: paletteSeed(palette),
+    theme: 'dark',
+  }))
+
+  useEffect(() => {
+    const sync = () => {
+      const root = document.documentElement
+      const primary = getComputedStyle(root).getPropertyValue('--primary').trim()
+      const mode = root.dataset.theme === 'light' ? 'light' : 'dark'
+      setResolved({ color: primary || paletteSeed(palette), theme: mode })
+    }
+    sync()
+    const id = window.setTimeout(sync, 60)
+    return () => window.clearTimeout(id)
+  }, [palette, theme, pureBlack, interfaceTheme, dynamicColor, trackThumb])
+
+  return resolved
+}
+
+/** El orbe del DJ: usa CrystalizedBall en la vista principal y el orbe CSS en miniaturas o sin WebGL2. */
 export function DjOrb({ size = 180 }: { size?: number }) {
   const speaking = useDj((s) => s.speaking)
+  const status = useDj((s) => s.status)
+  const [fallback, setFallback] = useState(false)
+  const { color, theme } = useOrbTheme()
+
+  if (size >= 140 && !fallback) {
+    const stageSize = size + 64
+    const active = speaking
+    const building = status === 'building'
+    const live = status === 'live'
+    return (
+      <span className="dj-orb-stage" style={{ width: stageSize, height: stageSize }} aria-hidden="true">
+        <CrystalizedBall
+          preset="plasma"
+          color={color}
+          theme={theme}
+          size={0.72}
+          fill={0.5}
+          particleCount={4500}
+          crackle={active ? 1.0 : building ? 0.85 : live ? 0.65 : 0.45}
+          glow={active ? 1.15 : building ? 0.95 : live ? 0.85 : 0.75}
+          sparks={active ? 0.85 : building ? 0.65 : live ? 0.45 : 0.28}
+          flares={active ? 0.85 : building ? 0.7 : 0.5}
+          speed={active ? 1.5 : building ? 1.3 : live ? 0.95 : 0.65}
+          dustSpeed={active ? 1.35 : building ? 1.55 : live ? 1.0 : 0.75}
+          interactive
+          hoverStrength={0.7}
+          onUnsupported={() => setFallback(true)}
+        />
+      </span>
+    )
+  }
+
   return (
     <span className={`dj-orb${speaking ? ' talking' : ''}`} style={{ width: size, height: size }} aria-hidden="true">
       {size >= 100 && (
@@ -226,6 +288,7 @@ export function DjSidePanel({ tabs }: { tabs: ReactNode }) {
 
   return (
     <aside className="panel now-panel dj-panel" aria-label="DJ">
+      <LiquidGlassLayer borderRadius={20} />
       {tabs}
       <div className="scroll dj-panel-body">
         <div className="dj-panel-head">

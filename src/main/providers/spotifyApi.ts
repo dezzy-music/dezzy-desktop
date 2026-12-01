@@ -8,7 +8,7 @@
  * YouTube al sonar. Los mensajes de error no nombran el servicio: el usuario sólo ve «tu biblioteca».
  */
 import { BrowserWindow, session } from 'electron'
-import type { CollectionResult, LibraryShelf, MusicItem, Track } from '@shared/music'
+import type { CollectionPageResult, CollectionResult, LibraryShelf, MusicItem, Track } from '@shared/music'
 import { getAccount } from '../accountStore'
 
 const WEB_URL = 'https://open.spotify.com'
@@ -296,21 +296,18 @@ interface LikedPage {
   }
 }
 
-export async function spotifyCollection(id: string): Promise<CollectionResult> {
+export async function spotifyCollection(id: string, offset = 0): Promise<CollectionResult> {
   try {
+    const safeOffset = Math.max(0, Math.floor(offset))
     if (id === 'sp:liked') {
-      const tracks: Track[] = []
       const limit = 50
-      for (let offset = 0; offset < 500; offset += limit) {
-        const page = await gql<LikedPage>('fetchLibraryTracks', { offset, limit })
-        const list = page.me?.library?.tracks
-        const rows = list?.items ?? []
-        for (const row of rows) {
-          const track = toTrack(row.track?._uri, row.track?.data)
-          if (track) tracks.push(track)
-        }
-        if (rows.length < limit || offset + limit >= (list?.totalCount ?? 0)) break
-      }
+      const page = await gql<LikedPage>('fetchLibraryTracks', { offset: safeOffset, limit })
+      const list = page.me?.library?.tracks
+      const rows = list?.items ?? []
+      const tracks = rows.map((row) => toTrack(row.track?._uri, row.track?.data)).filter((t): t is Track => t !== null)
+      const totalCount = typeof list?.totalCount === 'number' ? list.totalCount : null
+      const nextOffset = safeOffset + rows.length
+      const hasMore = rows.length >= limit && (totalCount === null || nextOffset < totalCount)
       return {
         ok: true,
         id,
@@ -319,43 +316,54 @@ export async function spotifyCollection(id: string): Promise<CollectionResult> {
         subtitle: 'Tus canciones favoritas',
         thumbnail: null,
         tracks,
+        cursor: hasMore ? `sp:liked@${nextOffset}` : null,
+        totalCount,
       }
     }
 
     const playlistId = id.slice(3)
     if (!/^[A-Za-z0-9]+$/.test(playlistId)) throw new Error('Playlist no válida')
-    const tracks: Track[] = []
-    let meta: GqlPlaylist | null = null
     const limit = 100
-    for (let offset = 0; offset < 1000; offset += limit) {
-      const page = await gql<PlaylistPage>('fetchPlaylist', {
-        uri: `spotify:playlist:${playlistId}`,
-        offset,
-        limit,
-        enableWatchFeedEntrypoint: false,
-      })
-      const playlist = page.playlistV2
-      if (!playlist) throw new Error('No he encontrado esta playlist')
-      meta ??= playlist
-      const rows = playlist.content?.items ?? []
-      for (const row of rows) {
-        const track = toTrack(row.itemV2?._uri, row.itemV2?.data)
-        if (track) tracks.push(track)
-      }
-      if (rows.length < limit || offset + limit >= (playlist.content?.totalCount ?? 0)) break
-    }
+    const page = await gql<PlaylistPage>('fetchPlaylist', {
+      uri: `spotify:playlist:${playlistId}`,
+      offset: safeOffset,
+      limit,
+      enableWatchFeedEntrypoint: false,
+    })
+    const playlist = page.playlistV2
+    if (!playlist) throw new Error('No he encontrado esta playlist')
+    const rows = playlist.content?.items ?? []
+    const tracks = rows.map((row) => toTrack(row.itemV2?._uri, row.itemV2?.data)).filter((t): t is Track => t !== null)
+    const totalCount = typeof playlist.content?.totalCount === 'number' ? playlist.content.totalCount : null
+    const nextOffset = safeOffset + rows.length
+    const hasMore = rows.length >= limit && (totalCount === null || nextOffset < totalCount)
     return {
       ok: true,
       id,
       kind: 'playlist',
-      title: meta?.name ?? 'Playlist',
-      subtitle: meta?.ownerV2?.data?.name ?? '',
-      thumbnail: pickImage(meta?.images?.items?.[0]?.sources),
+      title: playlist.name ?? 'Playlist',
+      subtitle: playlist.ownerV2?.data?.name ?? '',
+      thumbnail: pickImage(playlist.images?.items?.[0]?.sources),
       tracks,
+      cursor: hasMore ? `${id}@${nextOffset}` : null,
+      totalCount,
     }
   } catch (error) {
     return { ok: false, message: error instanceof Error ? error.message : String(error) }
   }
+}
+
+export async function spotifyCollectionMore(cursor: string): Promise<CollectionPageResult> {
+  const at = cursor.lastIndexOf('@')
+  if (at <= 0) return { ok: false, message: 'Cursor de paginación no válido' }
+  const id = cursor.slice(0, at)
+  const offset = Number(cursor.slice(at + 1))
+  if (!id.startsWith('sp:') || !Number.isFinite(offset) || offset <= 0) {
+    return { ok: false, message: 'Cursor de paginación no válido' }
+  }
+  const page = await spotifyCollection(id, offset)
+  if (!page.ok) return { ok: false, message: page.message }
+  return { ok: true, tracks: page.tracks, cursor: page.cursor ?? null }
 }
 
 /** Primer `spotify:track:` que aparezca en la respuesta, sea cual sea su forma. */

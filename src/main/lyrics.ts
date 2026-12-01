@@ -4,7 +4,7 @@
  * primera letra sincronizada; si sólo hay letras sin tiempos se queda con la primera.
  * Sólo se envían título, artista, álbum, duración y (a SimpMusic) el id del vídeo.
  */
-import type { LyricLine, LyricsResult } from '@shared/music'
+import type { LyricLine, LyricsCandidate, LyricsResult } from '@shared/music'
 import { catalogLyrics } from './music'
 
 const LRCLIB = 'https://lrclib.net/api'
@@ -247,16 +247,96 @@ const PROVIDERS: [string, (q: Query) => Promise<LyricsResult | null>][] = [
   ['KuGou', fromKuGou],
 ]
 
+export function clearLyricsCache(key?: string): void {
+  if (!key) {
+    cache.clear()
+    return
+  }
+  cache.delete(key)
+}
+
+export async function searchLyricsCandidates(q: {
+  videoId?: string | null
+  title: string
+  artist: string
+  album?: string | null
+  duration?: number | null
+}): Promise<LyricsCandidate[]> {
+  const query: Query = {
+    videoId: q.videoId ?? null,
+    title: q.title.replace(/\s*[([](official|video|audio|lyric|letra)[^)\]]*[)\]]/gi, '').trim(),
+    artist: q.artist.split(',')[0]?.trim() ?? '',
+    album: q.album ?? null,
+    duration: q.duration ?? null,
+  }
+  const out: LyricsCandidate[] = []
+  const seen = new Set<string>()
+  const push = (c: LyricsCandidate | null) => {
+    if (!c) return
+    const sig = `${c.provider}|${c.synced ? c.synced.length : 0}|${c.preview.slice(0, 80)}`
+    if (seen.has(sig)) return
+    seen.add(sig)
+    out.push(c)
+  }
+
+  const tasks = [
+    (async () => {
+      const params: Record<string, string> = { track_name: query.title }
+      if (query.artist) params.artist_name = query.artist
+      const list = ((await lrclib('search', params)) ?? []) as LrcLibEntry[]
+      for (const [idx, e] of list.slice(0, 6).entries()) {
+        const parsed = fromEntry(e)
+        if (!parsed || !parsed.ok) continue
+        const preview = (parsed.synced ? parsed.synced.map((l) => l.text).join('\n') : parsed.plain ?? '').trim()
+        if (!preview) continue
+        push({
+          id: `lrclib-${idx}`,
+          provider: 'LRCLIB',
+          title: e.trackName || query.title,
+          artist: e.artistName || query.artist,
+          duration: e.duration ?? null,
+          synced: parsed.synced,
+          plain: parsed.plain,
+          preview,
+        })
+      }
+    })().catch(() => undefined),
+    ...PROVIDERS.filter(([name]) => name !== 'LRCLIB').map(async ([name, fn]) => {
+      const r = await fn(query).catch(() => null)
+      if (!r || !r.ok) return
+      const preview = (r.synced ? r.synced.map((l) => l.text).join('\n') : r.plain ?? '').trim()
+      if (!preview) return
+      push({
+        id: `${name}-0`,
+        provider: name,
+        title: query.title,
+        artist: query.artist,
+        duration: query.duration,
+        synced: r.synced,
+        plain: r.plain,
+        preview,
+      })
+    }),
+  ]
+
+  await Promise.allSettled(tasks)
+  return out.sort((a, b) => Number(Boolean(b.synced)) - Number(Boolean(a.synced)))
+}
+
 export async function getLyrics(q: {
   videoId: string | null
   title: string
   artists: string
   album: string | null
   duration: number | null
+  force?: boolean
+  provider?: string
 }): Promise<LyricsResult> {
   const key = q.videoId ?? `${q.title}|${q.artists}`
-  const hit = cache.get(key)
-  if (hit) return hit
+  if (!q.force && !q.provider) {
+    const hit = cache.get(key)
+    if (hit) return hit
+  }
   const query: Query = {
     videoId: q.videoId,
     title: q.title.replace(/\s*[([](official|video|audio|lyric|letra)[^)\]]*[)\]]/gi, '').trim(),
@@ -264,9 +344,12 @@ export async function getLyrics(q: {
     album: q.album,
     duration: q.duration,
   }
+  const orderedProviders = q.provider
+    ? [...PROVIDERS.filter(([n]) => n === q.provider), ...PROVIDERS.filter(([n]) => n !== q.provider)]
+    : PROVIDERS
   let result: LyricsResult | null = null
   let plainOnly: LyricsResult | null = null
-  for (const [name, provider] of PROVIDERS) {
+  for (const [name, provider] of orderedProviders) {
     try {
       const r = await provider(query)
       if (r?.ok && r.synced?.length) {

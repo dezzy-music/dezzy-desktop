@@ -36,7 +36,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import { join } from 'node:path'
-import type { ConnectEvent, ConnectMessage, ConnectState, DeviceKind } from '@shared/connect'
+import type { ConnectEvent, ConnectMessage, ConnectNow, ConnectState, DeviceKind } from '@shared/connect'
 import { jsonFile } from './jsonFile'
 
 const PORT = 47830
@@ -65,7 +65,7 @@ const MAX_DEVICES = 20
 const ID_RE = /^[0-9a-f]{16}$/
 const HEX64 = /^[0-9a-f]{64}$/
 const NONCE_RE = /^[0-9a-f]{32}$/
-const FORWARDED = new Set(['take', 'state', 'cmd', 'stop', 'drift', 'offset', 'ctrl'])
+const FORWARDED = new Set(['take', 'state', 'cmd', 'join', 'handoff', 'stop', 'drift', 'offset', 'ctrl'])
 /** Conexiones abiertas a la vez (4 dispositivos con este). */
 const MAX_LINKS = 3
 
@@ -136,7 +136,10 @@ let starting: Promise<void> | null = null
 let netSig = ''
 let lastNetCheck = 0
 const wanted = new Map<string, Wanted>()
-const seen = new Map<string, { ip: string; port: number; lastSeen: number }>()
+const seen = new Map<string, { ip: string; port: number; lastSeen: number; now: ConnectNow | null }>()
+let localNow: ConnectNow | null = null
+let lastNowAnnounce = 0
+let nowTimer: NodeJS.Timeout | null = null
 let onEvent: (event: ConnectEvent) => void = () => undefined
 
 /* ── Cifrado ── */
@@ -241,6 +244,7 @@ export function connectState(): ConnectState {
       kind: d.kind,
       available: isAvailable(d.id),
       connected: peers.some((p) => p.id === d.id),
+      now: isAvailable(d.id) ? (seen.get(d.id)?.now ?? null) : null,
     })),
     peers,
     peer: peers[0] ?? null,
@@ -283,9 +287,56 @@ function broadcastTargets(): string[] {
   return [...out]
 }
 
+function parseNow(raw: unknown): ConnectNow | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  const title = typeof r['title'] === 'string' ? r['title'].trim().slice(0, 80) : ''
+  if (!title) return null
+  const artists = typeof r['artists'] === 'string' ? r['artists'].trim().slice(0, 80) : ''
+  const id = typeof r['id'] === 'string' ? r['id'].trim().slice(0, 11) : ''
+  return { id, title, artists, playing: r['playing'] === true }
+}
+
+function sameNow(a: ConnectNow | null, b: ConnectNow | null): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return a.id === b.id && a.title === b.title && a.artists === b.artists && a.playing === b.playing
+}
+
+export function setNow(raw: unknown): void {
+  const next = parseNow(raw)
+  if (sameNow(localNow, next)) return
+  localNow = next
+  if (!disc || !udp || !tcpPort) return
+  const wait = 1200 - (Date.now() - lastNowAnnounce)
+  if (wait <= 0) {
+    if (nowTimer) {
+      clearTimeout(nowTimer)
+      nowTimer = null
+    }
+    lastNowAnnounce = Date.now()
+    announce('here')
+  } else if (!nowTimer) {
+    nowTimer = setTimeout(() => {
+      nowTimer = null
+      lastNowAnnounce = Date.now()
+      announce('here')
+    }, wait)
+  }
+}
+
 function announce(t: 'here' | 'look', to?: { address: string; port: number }): void {
   if (!udp || !disc || !tcpPort) return
-  const body = Buffer.from(JSON.stringify({ v: 1, t, id: store.read().id, name: deviceName(), kind: 'pc', port: tcpPort }))
+  const payload: Record<string, unknown> = {
+    v: 1,
+    t,
+    id: store.read().id,
+    name: deviceName(),
+    kind: 'pc',
+    port: tcpPort,
+  }
+  if (t === 'here' && localNow) payload['now'] = localNow
+  const body = Buffer.from(JSON.stringify(payload))
   const iv = randomBytes(12)
   const packet = Buffer.concat([MAGIC, iv, encrypt(disc, iv, body)])
   for (const ip of to ? [to.address] : broadcastTargets()) {
@@ -309,7 +360,9 @@ function onDatagram(msg: Buffer, rinfo: dgram.RemoteInfo): void {
   if (!Number.isInteger(port) || port < 1 || port > 65535) return
   const kind: DeviceKind = d['kind'] === 'phone' ? 'phone' : 'pc'
   const raw = typeof d['name'] === 'string' ? d['name'].trim() : ''
-  seen.set(id, { ip: rinfo.address, port, lastSeen: Date.now() })
+  const prevNow = seen.get(id)?.now ?? null
+  const now = d['t'] === 'here' ? parseNow(d['now']) : prevNow
+  seen.set(id, { ip: rinfo.address, port, lastSeen: Date.now(), now })
   remember({ id, name: raw.slice(0, 60) || (kind === 'phone' ? 'Móvil' : 'Ordenador'), kind, ip: rinfo.address })
   if (d['t'] === 'look') announce('here', rinfo)
   emitStateSoon()
@@ -853,7 +906,7 @@ export function initConnect(listener: (event: ConnectEvent) => void): void {
 export function closeConnect(): void {
   wanted.clear()
   for (const p of [...links.values()]) closePeer(p, true)
-  for (const t of [announceTimer, refreshTimer, searchTimer, healTimer]) if (t) clearTimeout(t)
+  for (const t of [announceTimer, refreshTimer, searchTimer, healTimer, nowTimer]) if (t) clearTimeout(t)
   udp?.close()
   udp = null
   server?.close()

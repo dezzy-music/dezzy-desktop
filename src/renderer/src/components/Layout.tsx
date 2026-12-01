@@ -1,6 +1,7 @@
 import { SOCIAL_ENABLED } from '@shared/features'
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import type { MusicItem } from '@shared/music'
+import type { MusicItem, Track } from '@shared/music'
+import { useLikes, useLiked } from '../store/likes'
 import { hiRes } from '../lib/art'
 import { useAccounts } from '../store/accounts'
 import { currentTrack, formatTime, usePlayer } from '../store/player'
@@ -9,6 +10,7 @@ import { Avatar } from './Brand'
 import { Icon } from './Icon'
 import { AppIcon } from './AppIcon'
 import { DevicesButton } from './DevicesPanel'
+import { LiquidGlassLayer } from './LiquidGlassLayer'
 import { playerToolsMenu, useMenu } from './Menu'
 import { Seek } from './NowPlaying'
 import { openArtistByName, openItem } from '../lib/open'
@@ -55,8 +57,16 @@ export function AppBar() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
-        if (useUi.getState().route === 'search') searchInput.current?.select()
-        else useUi.getState().openPage('search')
+        if (useUi.getState().route === 'search') {
+          if (useUi.getState().searchQuery) {
+            searchInput.current?.select()
+          } else {
+            searchInput.current?.focus()
+          }
+        } else {
+          useUi.getState().openPage('search')
+          window.setTimeout(() => searchInput.current?.select(), 30)
+        }
       }
     }
     window.addEventListener('keydown', onKey)
@@ -81,6 +91,7 @@ export function AppBar() {
         </button>
         {route === 'search' ? (
           <label className="appbar-search on">
+            <LiquidGlassLayer borderRadius={24} subtle />
             <Icon name="search" size={24} />
             <input
               ref={searchInput}
@@ -103,6 +114,7 @@ export function AppBar() {
           </label>
         ) : (
           <button className="appbar-search" onClick={() => useUi.getState().openPage('search')}>
+            <LiquidGlassLayer borderRadius={24} subtle />
             <Icon name="search" size={24} />
             <span>¿Qué quieres reproducir?</span>
             <kbd>Ctrl K</kbd>
@@ -190,6 +202,7 @@ export function LibraryPanel() {
 
   return (
     <aside className={`panel lib${collapsed ? ' collapsed' : ''}`} aria-label="Tu biblioteca">
+      <LiquidGlassLayer borderRadius={20} />
       <header className="lib-head">
         <button className="lib-title" onClick={() => useUi.getState().toggleLibrary()} title={collapsed ? 'Abrir Tu biblioteca' : 'Plegar Tu biblioteca'}>
           <Icon name={collapsed ? 'left_panel_open' : 'library_music'} filled size={24} />
@@ -336,6 +349,76 @@ export function Range({
   )
 }
 
+/** Abre la lista «Me gusta» de la biblioteca; sin cuenta vinculada, la biblioteca. */
+async function openLikedList(): Promise<void> {
+  const r = await window.dezzy.music.library().catch(() => null)
+  const liked = r?.ok ? r.shelves.flatMap((sh) => sh.items).find((i) => LIKED_IDS.has(i.id)) : undefined
+  if (liked) openItem(liked)
+  else useUi.getState().navigate('library')
+}
+
+/** Corazón junto a la canción que suena, con un aviso breve encima («Ver» o «Deshacer»). */
+function PlayerLike({ track }: { track: Track }) {
+  const liked = useLiked(track)
+  const [notice, setNotice] = useState<{ id: number; liked: boolean; track: Track } | null>(null)
+  const [pop, setPop] = useState(0)
+
+  useEffect(() => {
+    if (!notice) return
+    const t = window.setTimeout(() => setNotice((n) => (n?.id === notice.id ? null : n)), 3000)
+    return () => window.clearTimeout(t)
+  }, [notice])
+
+  // Al cambiar de canción el aviso ya no habla de lo que suena.
+  useEffect(() => setNotice(null), [track.videoId, track.title])
+
+  const toggle = (): void => {
+    useLikes.getState().toggle(track)
+    setPop((n) => n + 1)
+    setNotice({ id: Date.now(), liked: !liked, track })
+  }
+
+  return (
+    <>
+      <button
+        // Dos clases que se alternan: así el rebote se repite sin recrear el botón (no pierde el foco).
+        className={`player-like${liked ? ' on' : ''}${pop ? (pop % 2 ? ' pop-a' : ' pop-b') : ''}`}
+        aria-label={liked ? 'Quitar me gusta' : 'Me gusta'}
+        aria-pressed={liked}
+        title={liked ? 'Quitar me gusta' : 'Me gusta'}
+        onClick={toggle}
+      >
+        <Icon name="favorite" filled={liked} size={22} />
+      </button>
+      {notice && (
+        <div className="player-like-notice" role="status">
+          <Icon name="favorite" filled={notice.liked} size={18} />
+          <span>{notice.liked ? 'Guardada en Me gusta' : 'Quitada de Me gusta'}</span>
+          {notice.liked ? (
+            <button
+              onClick={() => {
+                setNotice(null)
+                void openLikedList()
+              }}
+            >
+              Ver
+            </button>
+          ) : (
+            <button
+              onClick={() => {
+                useLikes.getState().toggle(notice.track)
+                setNotice(null)
+              }}
+            >
+              Deshacer
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  )
+}
+
 /** Reproductor fijo. */
 export function PlayerBar() {
   const p = usePlayer()
@@ -351,23 +434,24 @@ export function PlayerBar() {
 
   return (
     <footer className="player" aria-label="Reproductor">
+      <LiquidGlassLayer borderRadius={24} />
       <div className="now-playing">
         <button
-          className="cover-btn"
+          className={`cover-btn${has ? ' peeks' : ''}`}
           disabled={!has}
           aria-label="Panel Reproduciendo"
           aria-pressed={ui.nowPanelOpen && !ui.queueOpen}
           title="Reproduciendo"
           onClick={() => ui.toggleNowPanel()}
         >
-          {has && (
-            <span className={`cover-peek prev${prevArt ? '' : ' empty'}`} aria-hidden="true">
-              {prevArt && <img src={hiRes(prevArt, 226)} alt="" referrerPolicy="no-referrer" />}
+          {has && prevArt && (
+            <span className="cover-peek prev" aria-hidden="true">
+              <img src={hiRes(prevArt, 226)} alt="" referrerPolicy="no-referrer" />
             </span>
           )}
-          {has && (
-            <span className={`cover-peek next${nextArt ? '' : ' empty'}`} aria-hidden="true">
-              {nextArt && <img src={hiRes(nextArt, 226)} alt="" referrerPolicy="no-referrer" />}
+          {has && nextArt && (
+            <span className="cover-peek next" aria-hidden="true">
+              <img src={hiRes(nextArt, 226)} alt="" referrerPolicy="no-referrer" />
             </span>
           )}
           {track?.thumbnail ? (
@@ -391,6 +475,7 @@ export function PlayerBar() {
             <small>Elige una canción para empezar</small>
           )}
         </div>
+        {track && <PlayerLike track={track} />}
       </div>
       <div className="controls">
         <div className="controls-buttons">
@@ -453,6 +538,15 @@ export function PlayerBar() {
           onClick={() => ui.setNowPlaying(!ui.nowPlaying)}
         >
           <Icon name="mic" size={20} />
+        </button>
+        <button
+          className={ui.codecMatrix ? 'on' : undefined}
+          aria-label="Códec y Ecualizador DSP"
+          aria-pressed={ui.codecMatrix}
+          title="Matrix de Códec y DSP"
+          onClick={() => ui.setCodecMatrix(!ui.codecMatrix)}
+        >
+          <Icon name="equalizer" size={20} />
         </button>
         <button
           className={ui.queueOpen ? 'on' : undefined}

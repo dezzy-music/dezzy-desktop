@@ -18,6 +18,7 @@ import tls from 'node:tls'
 import type { CastDevice, CastKind, CastLoad, CastPlayerState, CastSession, CastState } from '@shared/cast'
 import { VIDEO_ID_RE } from '@shared/music'
 import { streamMime, trackResponse } from './stream'
+import * as wifiCast from './wifiCast'
 
 const MDNS_ADDR = '224.0.0.251'
 const MDNS_PORT = 5353
@@ -49,7 +50,7 @@ export function castState(): CastState {
     .filter((d) => d.seen >= cutoff)
     .sort((a, b) => a.name.localeCompare(b.name, 'es'))
     .map(({ id, name, model, kind }) => ({ id, name, model, kind }))
-  return { searching, devices, session: session ? { ...session } : null, error: lastError }
+  return { searching, devices, session: session ? { ...session } : null, error: lastError, wifi: wifiCast.wifiState() }
 }
 
 function changed(): void {
@@ -58,6 +59,7 @@ function changed(): void {
 
 export function initCast(onState: (state: CastState) => void): void {
   emit = onState
+  wifiCast.initWifiCast(changed)
 }
 
 /* ── mDNS ── */
@@ -192,6 +194,7 @@ export function search(): void {
   searching = true
   lastError = null
   changed()
+  wifiCast.searchDlna()
   const sockets: dgram.Socket[] = []
   const packet = queryPacket()
 
@@ -699,6 +702,7 @@ export function stop(): void {
 
 export function closeCast(): void {
   stop()
+  wifiCast.stopWifiServer()
   if (searchTimer) clearTimeout(searchTimer)
   server?.close()
   server = null

@@ -54,21 +54,48 @@ export function VideoPane({ track, onNoVideo }: { track: Track; onNoVideo?(): vo
     if (state.status === 'none') onNoVideo?.()
   }, [state.status, onNoVideo])
 
-  // Sigue al audio: play/pausa; si se separa mucho salta (con algo de ventaja para la carga) y si
-  // se separa poco ajusta la velocidad. Nunca vuelve a saltar mientras el vídeo aún está buscando.
+  // Sigue al audio. Antes saltaba en cuanto se separaba 1 s; cada salto tarda en cargar, así que al
+  // terminar ya iba detrás otra vez y volvía a saltar: el vídeo vivía atascado o en negro.
+  // Ahora: mientras carga no se toca; los desfases de hasta 3 s se corrigen acelerando o frenando
+  // (sin pedir nada nuevo) y sólo los grandes saltan, con la ventaja que de verdad tarda en cargar.
   useEffect(() => {
     const v = video.current
     if (!v || state.status !== 'ready') return
+    let lastSeek = 0
+    let seekAt = 0
+    let seekCost = 1.2 // segundos que tarda en verse tras un salto; se ajusta con cada salto real
+    const buffered = (t: number): boolean => {
+      for (let i = 0; i < v.buffered.length; i++) if (t >= v.buffered.start(i) && t < v.buffered.end(i) - 0.5) return true
+      return false
+    }
     const id = window.setInterval(() => {
       if (playing && v.paused) void v.play().catch(() => undefined)
       if (!playing && !v.paused) v.pause()
-      if (v.seeking || v.readyState < 1) return
-      const drift = audioTime() - v.currentTime
-      if (Math.abs(drift) > 1) {
+      if (v.seeking || v.readyState < 3) return
+      const now = performance.now()
+      if (seekAt) {
+        seekCost = Math.min(5, Math.max(0.3, (seekCost + (now - seekAt) / 1000) / 2))
+        seekAt = 0
+      }
+      const a = audioTime()
+      const drift = a - v.currentTime
+      if (!playing) {
         v.playbackRate = 1
-        v.currentTime = audioTime() + (playing ? 0.3 : 0)
-      } else if (Math.abs(drift) > 0.08 && playing) v.playbackRate = drift > 0 ? 1.1 : 0.9
-      else v.playbackRate = 1
+        if (Math.abs(drift) > 0.3) v.currentTime = a
+        return
+      }
+      if (Math.abs(drift) > 3 && now - lastSeek > 2500) {
+        v.playbackRate = 1
+        const near = buffered(a + 0.2)
+        if (!near) seekAt = now
+        lastSeek = now
+        v.currentTime = a + (near ? 0.2 : seekCost + 0.3)
+      } else if (Math.abs(drift) > 0.25) {
+        // Ajusta suavemente sin re-relojear cada frame si el desfase es perceptible.
+        v.playbackRate = Math.min(1.12, Math.max(0.88, 1 + drift * 0.25))
+      } else if (v.playbackRate !== 1) {
+        v.playbackRate = 1
+      }
     }, 250)
     return () => window.clearInterval(id)
   }, [state, playing])

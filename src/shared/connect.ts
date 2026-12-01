@@ -2,6 +2,14 @@
 
 export type DeviceKind = 'pc' | 'phone'
 
+/** Resumen ligero de lo que suena en otro Dezzy de la red. */
+export interface ConnectNow {
+  id: string
+  title: string
+  artists: string
+  playing: boolean
+}
+
 /** Un Dezzy de tu grupo (vinculado con el mismo móvil). */
 export interface ConnectDevice {
   id: string
@@ -11,6 +19,8 @@ export interface ConnectDevice {
   available: boolean
   /** Hay conexión abierta con él ahora mismo. */
   connected: boolean
+  /** Canción puesta en ese dispositivo, si tiene alguna activa. */
+  now: ConnectNow | null
 }
 
 export interface ConnectPeer {
@@ -74,6 +84,8 @@ export type ConnectCommand =
   | { op: 'radio'; track: ConnectTrack }
   | { op: 'queue'; queue: ConnectTrack[]; index: number }
 
+export type ConnectJoinMode = 'remote' | 'pull' | 'follow'
+
 /** Mensajes entre dispositivos una vez abierta la conexión. */
 export type ConnectMessage =
   /** «Reproduce esto»: allí solo o en los dos a la vez. */
@@ -81,6 +93,10 @@ export type ConnectMessage =
   | { t: 'take'; mode: ConnectMode; pb: ConnectPlayback; ctl?: ControlScope; offset?: number }
   | { t: 'state'; pb: ConnectPlayback; ctl?: ControlScope }
   | { t: 'cmd'; cmd: ConnectCommand }
+  /** Pide entrar a la reproducción que ya suena en el otro dispositivo. */
+  | { t: 'join'; mode: ConnectJoinMode }
+  /** Devuelve la cola y posición actuales al dispositivo que pidió «pull». */
+  | { t: 'handoff'; pb: ConnectPlayback }
   /** Deja de sonar; la conexión se cierra después. */
   | { t: 'stop' }
   /** Diferencia medida por quien sigue al otro (ms) y su volumen. */
@@ -105,5 +121,7 @@ export interface ConnectApi {
   /** Cierra la conexión con `id`, o con todos. */
   close(id?: string): void
   forget(id: string): void
+  /** Publica qué canción está puesta aquí para que otros Dezzy puedan entrar o continuar. */
+  setNow(now: ConnectNow | null): void
   onEvent(listener: (event: ConnectEvent) => void): () => void
 }

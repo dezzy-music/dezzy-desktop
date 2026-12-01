@@ -49,7 +49,7 @@
 }
 
 /* Paneles y barra del reproductor: cristal separado, con borde de luz. */
-[data-dezzy='true'] .panel,
+[data-dezzy='true'] .panel:not(.side-lyrics),
 [data-dezzy='true'] .player {
   background: rgba(var(--dz-glass), var(--dz-op));
   backdrop-filter: blur(var(--dz-blur)) saturate(1.6);
@@ -64,7 +64,7 @@
 }
 
 /* Dentro del cristal, las superficies dejan pasar el fondo. */
-[data-dezzy='true'] .panel,
+[data-dezzy='true'] .panel:not(.side-lyrics),
 [data-dezzy='true'] .player {
   --surface: transparent;
   --surface-low: rgba(255, 255, 255, 0.04);
@@ -72,7 +72,7 @@
   --surface-high: rgba(255, 255, 255, 0.1);
   --surface-highest: rgba(255, 255, 255, 0.14);
 }
-[data-dezzy='true'][data-theme='light'] .panel,
+[data-dezzy='true'][data-theme='light'] .panel:not(.side-lyrics),
 [data-dezzy='true'][data-theme='light'] .player {
   --surface-low: rgba(255, 255, 255, 0.35);
   --surface-container: rgba(255, 255, 255, 0.45);
@@ -89,10 +89,16 @@
   backdrop-filter: blur(24px) saturate(1.6);
   border: 1px solid var(--dz-rim);
 }
+[data-dezzy='true'][data-theme='light'] .sharesheet {
+  color: var(--on-surface);
+}
+[data-dezzy='true'][data-theme='light'] .sharesheet .sharemsg {
+  color: var(--on-surface-variant);
+}
 
 /* Sin desenfoque (ordenadores modestos): la opacidad elegida sigue mandando, con un mínimo
    para que el texto se lea sin el emborronado detrás. */
-[data-dezzy='true'][data-noblur='true'] .panel,
+[data-dezzy='true'][data-noblur='true'] .panel:not(.side-lyrics),
 [data-dezzy='true'][data-noblur='true'] .player {
   backdrop-filter: none;
   background: rgba(var(--dz-glass), max(var(--dz-op), 0.75));
@@ -172,6 +178,20 @@
 }
 .dz-error {
   color: var(--error);
+}
+.dz-pin-mark {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  fill: #e60023;
+  background: #fff;
+  border-radius: 50%;
+}
+.dz-url input:disabled {
+  opacity: 0.6;
+}
+.dz-url .btn .spinner {
+  margin-right: 6px;
 }
 
 /* El play usa --surface como color del icono: aquí es transparente, así que se fija al tono del cristal. */

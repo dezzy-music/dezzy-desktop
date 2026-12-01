@@ -5,6 +5,7 @@ import { currentTrack, formatTime, isManual, usePlayer } from '../store/player'
 import { useUi } from '../store/ui'
 import { Thumb } from './Section'
 import { Icon } from './Icon'
+import { LiquidGlassLayer } from './LiquidGlassLayer'
 import { useMenu } from './Menu'
 
 /** Panel lateral de la cola: lo que suena, «Siguiente en la cola» y el resto. */
@@ -90,6 +91,7 @@ export function QueuePanel({ tabs }: { tabs?: ReactNode } = {}) {
 
   return (
     <aside className="panel queue-panel" aria-label="Cola">
+      <LiquidGlassLayer borderRadius={20} />
       {tabs}
       <header className="queue-head">
         <h2>Cola</h2>
