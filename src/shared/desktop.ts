@@ -102,6 +102,7 @@ export type UpdateStatus =
   | { status: 'idle' }
   | { status: 'checking' }
   | { status: 'latest'; checkedAt: number }
+  | { status: 'available'; version: string; notes: string[] }
   | { status: 'downloading'; version: string; progress: number; notes: string[] }
   | { status: 'ready'; version: string; notes: string[] }
   | { status: 'error'; message: string }

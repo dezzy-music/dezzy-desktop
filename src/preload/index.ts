@@ -203,6 +203,7 @@ const api: DezzyApi = {
   about: {
     get: () => ipcRenderer.invoke('about:get'),
     check: () => ipcRenderer.invoke('about:check'),
+    download: () => ipcRenderer.invoke('about:download'),
     setCheckOnStart: (on) => ipcRenderer.invoke('about:checkOnStart', on),
     notes: () => ipcRenderer.invoke('about:notes'),
     install: () => ipcRenderer.send('about:install'),

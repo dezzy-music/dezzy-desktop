@@ -377,12 +377,17 @@ function formatDate(iso: string): string {
 function UpdateCard({ info }: { info: AboutInfo }) {
   const u = info.update
   const check = (): void => void window.dezzy.about.check()
-  if (u.status === 'ready' || u.status === 'downloading') {
+  if (u.status === 'available' || u.status === 'ready' || u.status === 'downloading') {
     return (
       <article className="update-card new">
         <header>
           <Icon name="system_update" />
           <b className="grow">Hay una versión nueva: {u.version}</b>
+          {u.status === 'available' && (
+            <button className="btn filled" onClick={() => void window.dezzy.about.download()}>
+              Actualizar
+            </button>
+          )}
           {u.status === 'ready' && (
             <button className="btn filled" onClick={() => window.dezzy.about.install()}>
               Reiniciar y actualizar
@@ -401,7 +406,13 @@ function UpdateCard({ info }: { info: AboutInfo }) {
             <span style={{ width: `${u.progress}%` }} />
           </div>
         ) : null}
-        <small>{u.status === 'downloading' ? `Descargando… ${u.progress} %` : 'Descargada · se instala sola al cerrar Dezzy si no reinicias ahora'}</small>
+        <small>
+          {u.status === 'available'
+            ? 'Pulsa Actualizar para descargar e instalar sin salir de Dezzy'
+            : u.status === 'downloading'
+              ? `Descargando… ${u.progress} %`
+              : 'Descargada · instalando y reiniciando Dezzy…'}
+        </small>
       </article>
     )
   }
@@ -475,10 +486,10 @@ function AboutBoard({ info }: { info: AboutInfo }) {
       ? 'BUSCANDO…'
       : u.status === 'latest'
         ? 'AL DÍA'
-        : u.status === 'ready' || u.status === 'downloading'
+        : u.status === 'available' || u.status === 'ready' || u.status === 'downloading'
           ? `NUEVA ${u.version}`
           : 'BUSCAR'
-  const fresh = u.status === 'ready' || u.status === 'downloading'
+  const fresh = u.status === 'available' || u.status === 'ready' || u.status === 'downloading'
 
   return (
     <div className="bx-board">

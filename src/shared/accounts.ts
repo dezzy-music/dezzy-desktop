@@ -255,6 +255,7 @@ export interface DezzyApi {
   about: {
     get(): Promise<AboutInfo>
     check(): Promise<AboutInfo>
+    download(): Promise<AboutInfo>
     setCheckOnStart(on: boolean): Promise<AboutInfo>
     notes(): Promise<ReleaseNote[]>
     install(): void

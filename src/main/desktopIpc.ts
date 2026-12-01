@@ -96,6 +96,7 @@ export function registerDesktopIpc(
   // Acerca de
   handle('about:get', () => updates.aboutInfo())
   handle('about:check', () => updates.checkUpdates())
+  handle('about:download', () => updates.downloadUpdate())
   handle('about:checkOnStart', (on) => updates.setCheckOnStart(on === true))
   handle('about:notes', () => updates.releaseNotes(), [])
   listen('about:install', () => updates.installNow())
